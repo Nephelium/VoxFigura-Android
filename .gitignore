@@ -1,0 +1,53 @@
+# Gradle & IDE
+.gradle/
+build/
+*/build/
+*/*/build/
+local.properties
+.idea/
+*.iml
+*.hprof
+captures/
+
+# Keystores, secrets & local env
+*.jks
+*.keystore
+*.p12
+*.pem
+*.crt
+*.key
+.env
+.env.*
+!.env.example
+
+# Deterministic synced upstream assets & fonts (generated via scripts/sync_upstream.py)
+app/src/main/assets/voxfigura/
+app/src/offlineFull/assets/voxfigura/
+core/design/src/main/res/font/*
+!core/design/src/main/res/font/ptb_ipa_plus.ttf
+fixtures/golden/binary/
+
+# Large binaries & compiled artifacts
+*.onnx
+*.onnx_data
+*.so
+*.dll
+*.dylib
+*.exe
+*.vfpack
+*.vfgz
+*.apk
+*.aab
+*.apks
+*.wasm
+*.bcmap
+*.task
+*.mp3
+*.woff2
+
+# Python & Node tooling
+__pycache__/
+*.py[cod]
+node_modules/
+.DS_Store
+Thumbs.db

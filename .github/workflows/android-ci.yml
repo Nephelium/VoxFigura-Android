@@ -1,0 +1,26 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  guard-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Repository Hygiene Guard
+        run: python -B -X utf8 scripts/check_repo_guard.py --all
+      - name: Run Clean-Checkout Unit Tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:domain:test :core:assets:testDebugUnitTest :core:engine:testDebugUnitTest :core:server:testDebugUnitTest :app:testOfflineFullDebugUnitTest :app:testLiteDebugUnitTest -Pvoxfigura.enableNativeDsp=false --console=plain

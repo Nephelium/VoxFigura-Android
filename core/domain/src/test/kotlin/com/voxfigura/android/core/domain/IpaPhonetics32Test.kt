@@ -1,0 +1,182 @@
+package com.voxfigura.android.core.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IpaPhonetics32Test {
+
+    @Test
+    fun canonicalizationAndVoicingCounterpartsMatchUpstream() {
+        assertEquals("a\u0308", IpaPhonetics32.canonicalizeIpaInput(" ä "))
+        assertEquals("t", IpaPhonetics32.resolveVoicingCounterpart("d\u0325"))
+        assertEquals("d", IpaPhonetics32.resolveVoicingCounterpart("t\u032c"))
+        assertEquals("m\u0325", IpaPhonetics32.resolveVoicingCounterpart("m\u0325"))
+        assertEquals("k", IpaPhonetics32.resolveVoicingCounterpart("g\u0325"))
+        assertTrue(IpaPhonetics32.canonicalizeIpaInput("ç").startsWith("ç"))
+    }
+
+    @Test
+    fun core32DimVectorsMatchRepresentativeIpaSymbols() {
+        val (a, aOk) = IpaPhonetics32.ipaToPhonFeatures32Checked("a")
+        assertTrue(aOk)
+        assertEquals(1f, a[1], 1e-5f)
+        assertEquals(0.05f, a[20], 1e-5f)
+        assertEquals(0.25f, a[21], 1e-5f)
+
+        val (i, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("i")
+        assertEquals(1f, i[20], 1e-5f)
+        assertEquals(0f, i[21], 1e-5f)
+
+        val (u, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("u")
+        assertEquals(1f, u[19], 1e-5f)
+        assertEquals(1f, u[20], 1e-5f)
+        assertEquals(1f, u[21], 1e-5f)
+
+        val (ph, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("pʰ")
+        assertEquals(1f, ph[2], 1e-5f)
+        assertEquals(1f, ph[3], 1e-5f)
+        assertEquals(1f, ph[10], 1e-5f)
+        assertEquals(0f, ph[17], 1e-5f)
+        assertEquals(1f, ph[18], 1e-5f)
+
+        val (tch, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("t\u0361ɕʰ")
+        assertEquals(1f, tch[12], 1e-5f)
+        assertEquals(1f, tch[18], 1e-5f)
+        assertEquals(1f, tch[23], 1e-5f)
+
+        val (rSyl, rOk) = IpaPhonetics32.ipaToPhonFeatures32Checked("ɹ̩")
+        assertTrue(rOk)
+        assertEquals(1f, rSyl[26], 1e-5f)
+
+        val (gl, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("ʔ")
+        assertEquals(1f, gl[29], 1e-5f)
+
+        val (imp, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("ɓ")
+        assertEquals(-1f, imp[30], 1e-5f)
+
+        val (clk, _) = IpaPhonetics32.ipaToPhonFeatures32Checked("ʘ")
+        assertEquals(1f, clk[31], 1e-5f)
+
+        assertTrue(IpaPhonetics32.isIpaVoiced("a"))
+        assertTrue(IpaPhonetics32.isIpaVoiced("b\u02b1"))
+        assertFalse(IpaPhonetics32.isIpaVoiced("k\u0348"))
+        assertTrue(IpaPhonetics32.isIpaStopOrAffricate("t\u031a"))
+        assertEquals(1f, IpaPhonetics32.ipaToPhonFeatures32("t\u031a")[27], 1e-5f)
+        assertTrue(IpaPhonetics32.hasActiveCreakyDiacritic("a\u0330"))
+    }
+
+    @Test
+    fun allFifteenVoqsMorphProfilesArePresent() {
+        assertEquals(15, VoqsPresetId.entries.size)
+        for (preset in VoqsPresetId.entries) {
+            val profile = VOQS_MORPH_PROFILES[preset]
+            assertTrue("Missing profile for $preset", profile != null)
+            assertEquals(14, profile!!.fallbackSource14Pa.size)
+        }
+    }
+
+    @Test
+    fun affricateCanonicalizationUnifiesVariantsAndPreservesNonAffricates() {
+        val groups = listOf(
+            "dʑ" to listOf("dʑ", "d\u0361ʑ", "d\u035Cʑ", "ʥ", "ȡʑ", "ȡ\u0361ʑ", "d\u0320ʑ", "ɟ\u031fʑ"),
+            "tɕ" to listOf("tɕ", "t\u0361ɕ", "t\u035Cɕ", "ʨ", "ȶɕ", "ȶ\u0361ɕ", "t\u0320ɕ", "c\u031fɕ"),
+            "tʂ" to listOf("tʂ", "t\u0361ʂ", "ꭧ", "ʈʂ", "ʈ\u0361ʂ", "t\u0320ʂ"),
+            "tʂʰ" to listOf("tʂʰ", "t\u0361ʂʰ", "ʈʂʰ"),
+            "dʐ" to listOf("dʐ", "d\u0361ʐ", "ꭦ", "ɖʐ", "ɖ\u0361ʐ"),
+            "tʃ" to listOf("tʃ", "t\u0361ʃ", "ʧ"),
+            "dʒ" to listOf("dʒ", "d\u0361ʒ", "ʤ"),
+            "ts" to listOf("ts", "t\u0361s", "ʦ"),
+            "dz" to listOf("dz", "d\u0361z", "ʣ"),
+            "pf" to listOf("pf", "p\u0361f", "p\u032a\u0361f"),
+            "b\u032av" to listOf("b\u032av", "bv", "b\u0361v"),
+            "t\u032aθ" to listOf("t\u032aθ", "t\u0361θ", "tθ"),
+            "d\u032að" to listOf("d\u032að", "d\u0361ð", "dð"),
+            "tɬ" to listOf("tɬ", "t\u0361ɬ"),
+            "dɮ" to listOf("dɮ", "d\u0361ɮ"),
+            "kx" to listOf("kx", "k\u0361x"),
+            "qχ" to listOf("qχ", "q\u0361χ"),
+            "ʈꞎ" to listOf("ʈꞎ", "ʈ\u0361ꞎ", "tꞎ"),
+            "ɖ\uD837\uDF05" to listOf("ɖ\uD837\uDF05", "ɖ\u0361\uD837\uDF05", "d\uD837\uDF05"),
+        )
+        for ((expectedCanon, variants) in groups) {
+            val expNfc = IpaPhonetics32.nfc(expectedCanon)
+            val expFeat = IpaPhonetics32.ipaToPhonFeatures32(expNfc)
+            for (v in variants) {
+                val actual = IpaPhonetics32.canonicalizeAffricateIpa(v)
+                assertEquals("Canonical mismatch for variant '$v'", expNfc, IpaPhonetics32.nfc(actual))
+                val actualFeat = IpaPhonetics32.ipaToPhonFeatures32(v)
+                for (k in expFeat.indices) {
+                    assertEquals("Feature[$k] mismatch for '$v' vs '$expNfc'", expFeat[k], actualFeat[k], 1e-5f)
+                }
+            }
+        }
+
+        // Diacriticized tie-bar affricates
+        assertEquals(IpaPhonetics32.canonicalizeAffricateIpa("dʑʷ"), IpaPhonetics32.canonicalizeAffricateIpa("d\u0361ʑʷ"))
+        assertEquals(IpaPhonetics32.canonicalizeAffricateIpa("tɕʰ"), IpaPhonetics32.canonicalizeAffricateIpa("t\u0361ɕʰ"))
+        assertEquals(IpaPhonetics32.canonicalizeAffricateIpa("tʂʷ"), IpaPhonetics32.canonicalizeAffricateIpa("t\u0361ʂʷ"))
+
+        // Non-affricate coarticulated stops must preserve tie bars
+        assertEquals("k\u0361p", IpaPhonetics32.canonicalizeAffricateIpa("k\u0361p"))
+        assertEquals("ɡ\u0361b", IpaPhonetics32.canonicalizeAffricateIpa("ɡ\u0361b"))
+    }
+
+    @Test
+    fun diacriticsParityRulesMatchUpstreamAudit5d6d64b4() {
+        // 1. Spacing rounding direction (U+02D2 = more rounded, U+02D3 = less rounded)
+        assertEquals("ɔ\u0339", IpaPhonetics32.canonicalizeIpaInput("ɔ˒"))
+        assertEquals("ɔ\u031c", IpaPhonetics32.canonicalizeIpaInput("ɔ˓"))
+
+        // 2. Nasalized vowels must NOT set manner_nasal (no alveolar [n] closure)
+        assertEquals(0f, IpaPhonetics32.ipaToPhonFeatures32("ã")[13], 1e-6f)
+        assertEquals(0f, IpaPhonetics32.ipaToPhonFeatures32("õ")[13], 1e-6f)
+        assertEquals(0f, IpaPhonetics32.ipaToPhonFeatures32("a\u0303")[13], 1e-6f)
+
+        // 3. Ignored diacritic gating & apical s vs retroflex sh
+        assertEquals(0f, IpaPhonetics32.ipaToPhonFeatures32("pˡ")[14], 1e-6f)
+        val baseP = IpaPhonetics32.ipaToPhonFeatures32("p")
+        val breathyP = IpaPhonetics32.ipaToPhonFeatures32("p̤")
+        for (i in baseP.indices) assertEquals(baseP[i], breathyP[i], 1e-6f)
+        assertEquals("t̬͈", IpaPhonetics32.resolveVoicingCounterpart("t̬͈"))
+        assertEquals(0f, IpaPhonetics32.ipaToPhonFeatures32("s̺")[6], 1e-6f)
+        assertTrue(IpaPhonetics32.ipaToPhonFeatures32("ʃ̺")[6] >= 0.9f)
+        assertEquals(IpaPhonetics32.ipaToPhonFeatures32("i")[19], IpaPhonetics32.ipaToPhonFeatures32("iʷ̜")[19], 1e-6f)
+
+        // 4. Phonation diacritic detection & key cleaning / recompose sets
+        assertTrue(!IpaPhonetics32.hasPhonationDiacritics("t̬͈"))
+        assertTrue(!IpaPhonetics32.hasPhonationDiacritics("p̚"))
+        assertTrue(IpaPhonetics32.hasPhonationDiacritics("a̰"))
+        assertTrue(IpaPhonetics32.hasPhonationDiacritics("bʰ"))
+        assertTrue(IpaPhonetics32.hasPhonationDiacritics("pʼ"))
+        assertEquals("a", IpaPhonetics32.cleanM33LookupKey("a\u0306"))
+        assertEquals("e\u031e", java.text.Normalizer.normalize(IpaPhonetics32.cleanM33LookupKey("e˕"), java.text.Normalizer.Form.NFD))
+        assertEquals("i", IpaPhonetics32.stripIgnoredDiacriticsNfc("iʷ̜", IpaPhonetics32.computeIgnoredDiacritics("iʷ̜")))
+        assertTrue("χ" in IpaPhonetics32.FORCE_REF_USE_CANONICAL_POSE)
+        assertTrue(IpaPhonetics32.needsM33RecomposePin("õ"))
+        assertTrue(IpaPhonetics32.needsM33RecomposePin("m̊"))
+        assertTrue(!IpaPhonetics32.needsM33RecomposePin("a"))
+
+        // 5. Physical bounds & VS/TS2 directions + NFC organ mask
+        val neutral = M33Contract.M33_NEUTRAL.copyOf()
+        val dNasal = IpaPhonetics32.applyDiacriticsToPhys33(neutral, "dⁿ")
+        assertTrue("Expected dⁿ VS >= 0.85, got ${dNasal[6]}", dNasal[6] >= 0.85f)
+        assertTrue("Expected dⁿ VO >= 0.55, got ${dNasal[7]}", dNasal[7] >= 0.55f)
+        val tLat = IpaPhonetics32.applyDiacriticsToPhys33(neutral, "tˡ")
+        assertTrue("Expected tˡ TS2 >= 0.0, got ${tLat[15]}", tLat[15] >= 0.0f)
+
+        val maskA = IpaPhonetics32.computeM33OrganMask20("ã")
+        assertTrue("Expected NFC ã velum mask VO=1.0, VS>=0.85", maskA[7] >= 0.99f && maskA[6] >= 0.84f)
+
+        // 6. U+1DA8 palatal modifier ᶨ parity & exact \u0348 conflict set
+        val palSuper = IpaPhonetics32.applyDiacriticsToPhys33(neutral, "tᶨ")
+        val palStd = IpaPhonetics32.applyDiacriticsToPhys33(neutral, "tʲ")
+        for (i in palSuper.indices) {
+            assertEquals("Dimension $i mismatch between tᶨ and tʲ", palStd[i], palSuper[i], 1e-6f)
+        }
+        val ignFortisVoiced = IpaPhonetics32.computeIgnoredDiacritics("t̬͈")
+        assertTrue('\u0348' in ignFortisVoiced && '\u032c' in ignFortisVoiced)
+        assertTrue('ʰ' !in ignFortisVoiced && 'ʱ' !in ignFortisVoiced)
+    }
+}

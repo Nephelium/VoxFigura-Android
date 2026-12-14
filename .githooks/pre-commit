@@ -1,0 +1,2 @@
+#!/usr/bin/env sh
+python -B -X utf8 scripts/check_repo_guard.py

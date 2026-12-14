@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+import { readFileSync, existsSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import path from 'node:path';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const assetsRoot = path.join(repoRoot, 'app', 'src', 'main', 'assets', 'voxfigura');
+const bundlePath = path.join(assetsRoot, 'js', 'g2p-core.bundle.js');
+
+assert.ok(existsSync(bundlePath), `Missing bundle: ${bundlePath}`);
+const bundleCode = readFileSync(bundlePath, 'utf8');
+assert.ok(bundleCode.length < 1_000_000, `Bundle unexpectedly large (${bundleCode.length} bytes); check ipa-data.json externalization`);
+
+function readTextAsset(rel) {
+  const clean = rel.replace(/^\.?\//, '');
+  let mapped = clean;
+  if (clean.startsWith('vocal-tract/assets/')) {
+    mapped = path.join('dicts', clean.slice('vocal-tract/assets/'.length));
+  }
+  const stemNoGz = mapped.endsWith('.gz') ? mapped.slice(0, -3) : mapped;
+  const candidates = [
+    path.join(assetsRoot, mapped),
+    path.join(assetsRoot, mapped + '.vfgz'),
+    path.join(assetsRoot, stemNoGz + '.vfgz'),
+    path.join(assetsRoot, stemNoGz),
+    path.join(assetsRoot, mapped + '.gz'),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      const raw = readFileSync(p);
+      return (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
+    }
+  }
+  throw new Error(`Asset not found for URL ${rel} (mapped=${mapped})`);
+}
+
+// Mirror the exact Android QuickJS host shim
+const sandbox = {
+  console,
+  TextEncoder,
+  TextDecoder,
+  AbortSignal: globalThis.AbortSignal,
+  __vfLoadJsonSync(name) {
+    return JSON.parse(readTextAsset(path.join('dicts', name)));
+  },
+  async fetch(url) {
+    const txt = readTextAsset(String(url));
+    return {
+      ok: true,
+      status: 200,
+      async text() { return txt; },
+      async blob() {
+        return {
+          slice() {
+            return {
+              async arrayBuffer() {
+                return new Uint8Array([0x23, 0x20]).buffer;
+              },
+            };
+          },
+          async text() { return txt; },
+        };
+      },
+    };
+  },
+};
+sandbox.globalThis = sandbox;
+sandbox.window = sandbox;
+
+vm.createContext(sandbox);
+vm.runInContext(bundleCode, sandbox, { filename: 'g2p-core.bundle.js' });
+
+const api = sandbox.VoxG2pCore;
+assert.ok(api && api.g2p && api.core && api.frontend, 'VoxG2pCore.g2p, .core and .frontend must be exported');
+
+// 1. Mandarin
+const zhTokens = api.g2p.convertText('你好世界', 'Standard Chinese (Beijing)严', {}, true);
+const zhIpa = zhTokens.map(t => t.kind === 'mapped' ? t.value : t.char).join(' ').trim();
+assert.ok(zhIpa.length > 0 && zhIpa.includes('x'), `Unexpected Mandarin IPA: ${zhIpa}`);
+
+// 2. Cantonese
+const yueSyl = api.g2p.jyutpingToNarrowIpa('gwong2');
+assert.ok(yueSyl && yueSyl.includes('kʷ'), `Unexpected Cantonese Jyutping IPA: ${yueSyl}`);
+const yueLex = await api.g2p.loadCantoneseDictionary();
+const yueRes = api.g2p.lookupCantoneseHanRun('香港', yueLex);
+assert.ok(yueRes.length === 2 && yueRes[0].length > 0, 'Cantonese dictionary lookup failed');
+const yueIpa = yueRes.map((choices) => api.g2p.jyutpingToNarrowIpa(choices[0])).join(' ');
+
+// 3. Sinitic Dialect (Shanghai Wu)
+const wuLex = await api.g2p.loadSiniticDialectDictionary('wuu-sh');
+const wuHits = api.g2p.lookupSiniticDialectHanRun('上海', wuLex);
+assert.ok(wuHits && wuHits.length > 0 && wuHits[0].length > 0, 'Shanghai Wu lookup failed');
+
+// 4. Historical Chinese (Zhengzhang & NullI/PBOC)
+const zhengLex = await api.g2p.loadHistoricalChineseDictionary('zhengzhang');
+const zhengHits = api.g2p.lookupHistoricalChineseHanRun('天', zhengLex);
+assert.ok(zhengHits && zhengHits.length > 0 && zhengHits[0].length > 0, 'Historical Zhengzhang lookup failed');
+const pbocLex = await api.g2p.loadHistoricalChineseDictionary('pboc');
+const pbocHits = api.g2p.lookupHistoricalChineseHanRun('天', pbocLex);
+assert.ok(pbocHits && pbocHits.length > 0 && pbocHits[0].length > 0, 'Historical NullI (PBOC) lookup failed');
+
+// 5. Japanese, Korean, English, Spanish
+const jaEntries = await api.g2p.searchJapaneseWords('あい');
+assert.ok(jaEntries && jaEntries.length > 0, 'Japanese MFA dictionary lookup failed');
+const jaAccent = await api.g2p.analyzeJapaneseAccent('日本語');
+assert.ok(jaAccent && jaAccent.moras.length > 0, 'Japanese accent lookup failed');
+
+const koRes = api.g2p.koreanWordToNarrowIpaSyllables('한국');
+assert.ok(koRes && koRes.syllables.length === 2 && koRes.syllables[0].includes('h'), `Korean G2P failed: ${JSON.stringify(koRes)}`);
+const koWords = ['안녕', '하세요'].flatMap(w => api.g2p.reviewKoreanWord(w) || []);
+assert.equal(koWords.map(r => r.word).join(''), '안녕하세요', 'Korean reviewKoreanWord split check failed');
+
+const cmu = await api.g2p.loadCmu();
+assert.ok(cmu.has('hello'), 'CMUdict lookup failed');
+const enRows = api.g2p.reviewText('hello, banana chatbots!', 'Standard Chinese (Beijing)严', cmu, new Map(), undefined, {
+  splitEnglishSyllables: false,
+  primaryLang: 'en',
+});
+assert.strictEqual(enRows.map(r => r.word).join('|'), 'hello|banana|chatbots', `Unsplit English reviewText mismatch: ${JSON.stringify(enRows)}`);
+
+const buParsed = api.g2p.parseMandarinParenAnnotation('bu2');
+const buResolved = buParsed ? api.g2p.resolveMandarinPinyinOverride('不', buParsed, 'Standard Chinese (Beijing)严') : null;
+assert.ok(buResolved && buResolved.primary.includes('˧˥') && buResolved.canonical === 'bu2', `Mandarin paren override failed: ${JSON.stringify(buResolved)}`);
+
+const esRes = api.g2p.spanishWordToNarrowIpaSyllables('hola');
+assert.ok(esRes && esRes.syllables.length > 0, 'Spanish G2P failed');
+
+assert.equal(typeof api.core.evalF0, 'function', 'core-ts evalF0 export check failed');
+assert.equal(typeof api.core.evalQtaSegmentAt, 'function', 'core-ts evalQtaSegmentAt export check failed');
+
+// 6. Frontend utilities (IPA segmentation, sentence splitting, VoQS brace parser)
+const segs = api.frontend.splitPhoneNotation('t͡ɕʰi˥˩');
+assert.ok(Array.isArray(segs) && segs.includes('t͡ɕʰ') && segs.includes('i'), `Unexpected IPA split: ${JSON.stringify(segs)}`);
+const voqsParsed = api.frontend.parseVoqsScopedText('{3V̤ a 3V̤}');
+assert.ok(voqsParsed && voqsParsed.hasBraces && Array.isArray(voqsParsed.chunks) && voqsParsed.chunks.length > 0, 'parseVoqsScopedText failed');
+const sents = api.frontend.splitTextIntoSentences('你好。Hello!');
+assert.ok(Array.isArray(sents) && sents.length === 2, `Unexpected sentence split: ${JSON.stringify(sents)}`);
+
+// 7. IPA bare-token guard, dotted-circle stripping, affricate ligands, and diacritic trait parity
+for (const tok of ['pã˨˧˩', 'ɯᵝ', 'tʰⁿa', 'aː̆', 'aːː']) {
+  assert.strictEqual(api.g2p.looksLikeBareIpaToken(tok), true, `Expected bare IPA token: ${tok}`);
+}
+for (const tok of ['café', 'naïve', 'résumé']) {
+  assert.strictEqual(api.g2p.looksLikeBareIpaToken(tok), false, `Expected orthographic word, not IPA: ${tok}`);
+}
+const spanTokens = Array.from(api.g2p.splitIpaSpanTokens('t◌ᶣ ɯ◌ᵝ'));
+assert.deepStrictEqual(spanTokens, ['[tᶣ]', '[ɯᵝ]'], `Unexpected splitIpaSpanTokens: ${JSON.stringify(spanTokens)}`);
+for (const af of ['ȡʑ', 'ʥ', 'ꭧ', 'p̪f', 'k͡p']) {
+  assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation(af)), [af], `Affricate ${af} must stay single segment`);
+}
+assert.strictEqual(api.frontend.phoneTraits('aː̆').lengthScale, 1.0, 'ː + breve should cancel lengthScale to 1.0');
+assert.strictEqual(api.frontend.phoneTraits('aːː').lengthScale, 2.4, 'ːː lengthScale should clamp at 2.4');
+assert.strictEqual(api.frontend.normalizedPhone('ɔ˒'), 'ɔ\u0339', 'ɔ˒ must normalize to more-rounded U+0339');
+assert.strictEqual(api.frontend.normalizedPhone('ɔ˓'), 'ɔ\u031c', 'ɔ˓ must normalize to less-rounded U+031C');
+
+console.log('test_g2p_bundle OK:', JSON.stringify({
+  bundleKB: Math.round(bundleCode.length / 1024),
+  mandarin: zhIpa,
+  cantoneseGwong2: yueSyl,
+  cantoneseXiangGang: yueIpa,
+  wuShanghai: wuHits.map(x => x[0]).join(' '),
+  zhengzhangTian: zhengHits[0][0],
+  japaneseAi: jaEntries[0]?.readings?.[0],
+  japaneseMoras: jaAccent.moras.length,
+  korean: koRes.syllables.join(' '),
+  englishHello: cmu.get('hello')?.[0],
+  spanishHola: esRes.syllables.join(' '),
+  frontendSegments: segs,
+  voqsChunks: voqsParsed.chunks.length,
+  sentences: sents.length,
+}));

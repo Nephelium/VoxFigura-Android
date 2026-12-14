@@ -1,0 +1,405 @@
+package com.voxfigura.android.core.engine
+
+import com.voxfigura.android.core.domain.M33Contract
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.sin
+
+class VtlAndSynthesisHelpersTest {
+
+    @Test
+    fun `findResonances and findAntiformants match VTL transfer spectrum behavior`() {
+        val bins = 1115
+        val df = 48000.0 / 4096.0
+        val targets = listOf(550.0 to 16.0, 1520.0 to 13.0, 2680.0 to 10.0)
+        val valley = 1950.0 to 12.0
+
+        val db = FloatArray(bins) { k ->
+            val f = k * df
+            var v = -10.0
+            for ((f0, amp) in targets) {
+                v += amp * exp(-((f - f0) / 80.0).pow(2))
+            }
+            v -= valley.second * exp(-((f - valley.first) / 70.0).pow(2))
+            v.toFloat()
+        }
+
+        val resonances = VtlTransferAnalyzer.findResonances(db, full = true)
+        assertTrue("Expected at least 3 resonances, got $resonances", resonances.size >= 3)
+        assertEquals(550.0, resonances[0], 12.0)
+        assertEquals(1520.0, resonances[1], 12.0)
+        assertEquals(2680.0, resonances[2], 15.0)
+
+        val (uncoupled, emptyAf) = VtlTransferAnalyzer.findAntiformants(db, portArea = 0.02, ts3 = 0.0)
+        assertFalse(uncoupled)
+        assertTrue(emptyAf.isEmpty())
+
+        val (coupled, afs) = VtlTransferAnalyzer.findAntiformants(db, portArea = 0.14, ts3 = 0.0)
+        assertTrue(coupled)
+        assertTrue("Expected antiformant near 1950 Hz, got $afs", afs.isNotEmpty())
+        assertTrue(
+            "Expected antiformant near 1950 Hz, got $afs",
+            afs.any { abs(it.fHz - 1950.0) < 15.0 },
+        )
+
+        val (unvoicedCoupled, ts3Afs) = VtlTransferAnalyzer.findAntiformants(db, portArea = 0.0, ts3 = -0.50)
+        assertFalse(unvoicedCoupled)
+        assertTrue(ts3Afs.isNotEmpty())
+    }
+
+    @Test
+    fun `upsample24kTo48k doubles length preserves DC and obeys peak guard`() {
+        assertEquals(0, AudioResampler2x.upsample24kTo48k(FloatArray(0)).size)
+
+        val dc = FloatArray(64) { 0.4f }
+        val dcUp = AudioResampler2x.upsample24kTo48k(dc)
+        assertEquals(128, dcUp.size)
+        for (v in dcUp) {
+            assertEquals(0.4f, v, 1e-4f)
+        }
+
+        val sine24k = FloatArray(480) { i -> 0.5f * sin(2.0 * PI * 1000.0 * i / 24000.0).toFloat() }
+        val sine48k = AudioResampler2x.upsample24kTo48k(sine24k)
+        assertEquals(960, sine48k.size)
+        var maxErr = 0.0
+        for (i in 40 until 920) {
+            val expected = 0.5 * sin(2.0 * PI * 1000.0 * i / 48000.0)
+            maxErr = maxOf(maxErr, abs(sine48k[i].toDouble() - expected))
+        }
+        assertTrue("1 kHz interpolation maxErr=$maxErr", maxErr < 1e-3)
+
+        val hot = FloatArray(32) { 1.5f }
+        val guarded = AudioResampler2x.upsample24kTo48k(hot)
+        assertTrue(guarded.all { abs(it) <= 0.9801f })
+    }
+
+    @Test
+    fun `HighF0ModalGuard follows 330 to 390 Hz raised-cosine ramp`() {
+        assertEquals(0.0f, HighF0ModalGuard.weight(200f), 1e-6f)
+        assertEquals(0.0f, HighF0ModalGuard.weight(330f), 1e-6f)
+        assertEquals(0.5f, HighF0ModalGuard.weight(360f), 1e-5f)
+        assertEquals(1.0f, HighF0ModalGuard.weight(390f), 1e-6f)
+        assertEquals(1.0f, HighF0ModalGuard.weight(520f), 1e-6f)
+    }
+
+    @Test
+    fun `VtlSpeakerMetaBuilder overlays M01 speaker XML cleanly onto JD2 schema`() {
+        val candidates = listOf(File("."), File("../.."))
+        val root = candidates.firstOrNull { File(it, "app/src/main/assets/voxfigura/anatomy/M01.speaker").isFile }
+        assumeTrue("Staged voxfigura assets required for VtlSpeakerMetaBuilder test", root != null)
+
+        val jd2MetaFile = File(root, "app/src/main/assets/voxfigura/anatomy/meta_JD2.json")
+        val m01SpkFile = File(root, "app/src/main/assets/voxfigura/anatomy/M01.speaker")
+        val built = VtlSpeakerMetaBuilder.buildM01MetaJson(
+            jd2MetaFile.readText(Charsets.UTF_8),
+            m01SpkFile.readBytes(),
+        )
+        val obj = Json.parseToJsonElement(built).jsonObject
+        assertEquals("M01", obj["speaker"]?.jsonPrimitive?.content)
+        assertEquals(19, obj["parameters"]?.jsonArray?.size)
+        assertEquals(9, obj["glottis_neutral"]?.jsonArray?.size)
+        assertEquals(0, obj["starter_poses"]?.jsonObject?.size)
+        assertTrue((obj["presets"]?.jsonObject?.size ?: 0) >= 10)
+        assertEquals(64, obj["speaker_sha256"]?.jsonPrimitive?.content?.length)
+    }
+
+    @Test
+    fun `AudioPostProcessor finishSynthesis48k removes DC zeroes silence gates edges and keeps sampleCount`() {
+        val stepSamples = 240
+        val prFrames = 220 // ~1.1 s
+        val pressurePa = FloatArray(prFrames) { idx ->
+            when {
+                idx < 40 -> 0f
+                idx < 160 -> 800f
+                else -> 0f
+            }
+        }
+        val exactSampleCount = 49123
+        val raw = FloatArray(exactSampleCount + 800) { idx ->
+            0.35f + 0.30f * sin(2.0 * PI * 220.0 * idx / 48000.0).toFloat()
+        }
+
+        val cleaned = AudioPostProcessor.finishSynthesis48k(raw, pressurePa, stepSamples, exactSampleCount)
+        assertEquals(exactSampleCount, cleaned.size)
+        // Silent prefix and tail must be zeroed
+        for (i in 0 until 40 * stepSamples) {
+            assertEquals("Expected zero in silent prefix at $i", 0f, cleaned[i], 1e-6f)
+        }
+        for (i in 160 * stepSamples until exactSampleCount) {
+            assertEquals("Expected zero in silent tail at $i", 0f, cleaned[i], 1e-6f)
+        }
+        // Active onset sample at begin has fade gain ~0
+        assertEquals(0f, cleaned[40 * stepSamples], 1e-5f)
+        // Steady-state region mean should be near 0 (26 Hz HPF removes 0.35 DC bias)
+        var sumSteady = 0.0
+        val sLo = 90 * stepSamples
+        val sHi = 140 * stepSamples
+        for (i in sLo until sHi) sumSteady += cleaned[i].toDouble()
+        val dcResidual = abs(sumSteady / (sHi - sLo))
+        assertTrue("Expected DC bias removed near 0, got $dcResidual", dcResidual < 0.03)
+    }
+
+    @Test
+    fun `AudioPostProcessor buildPressureGate48k and softLimit bound signals cleanly`() {
+        val pr = floatArrayOf(0f, 0f, 600f, 600f, 0f, 0f)
+        val gate = AudioPostProcessor.buildPressureGate48k(pr, stepSamples = 240, sampleCount = 1440)
+        assertEquals(1440, gate.size)
+        assertEquals(0f, gate[100], 1e-5f)
+        assertEquals(1f, gate[720], 1e-4f)
+        assertEquals(0f, gate[1350], 1e-5f)
+
+        val loud = floatArrayOf(0f, 0.4f, -0.4f, 1.5f, -1.0f, -3.0f)
+        val limited = AudioPostProcessor.softLimit(loud, gain = 1.0, knee = 0.85, ceiling = 0.96)
+        assertEquals(0.4f, limited[1], 1e-6f)
+        assertEquals(-0.4f, limited[2], 1e-6f)
+        assertTrue(limited[3] > 0.85f && limited[3] < 0.96f)
+        assertTrue(limited[4] < -0.85f && limited[4] > -0.96f)
+        assertTrue(limited[5] < -0.85f && limited[5] >= -0.96001f)
+    }
+
+    @Test
+    fun `ProsodyLogicHelpers covers language tones sandhi yoon and stop span grouping`() {
+        assertEquals(1, ProsodyLogicHelpers.mapLangHintToId("cmn"))
+        assertEquals(4, ProsodyLogicHelpers.mapLangHintToId("JA"))
+        assertEquals(5, ProsodyLogicHelpers.mapToneToId("0", "zh"))
+        assertEquals(5, ProsodyLogicHelpers.mapToneToId("5", "cmn"))
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("55", "zh"))
+        assertEquals(3, ProsodyLogicHelpers.mapToneToId("214", "zh"))
+        assertEquals(12, ProsodyLogicHelpers.mapToneToId("H↘", "ja"))
+
+        // Mandarin sandhi: 3+3 -> 2+3; 不 4+4 -> 2+4; 一 1+4 -> 2+4; 一 1+1 -> 4+1; neutral 5 skipped; explicit skipped
+        val texts = listOf("你", "好", "不", "去", "一", "样", "一", "天", "一", "个", "好", "好")
+        val langs = IntArray(texts.size) { 1 }
+        val tones = intArrayOf(3, 3, 4, 4, 1, 4, 1, 1, 1, 5, 3, 3)
+        val punct = IntArray(texts.size)
+        val explicit = BooleanArray(texts.size) { it == 10 }
+        ProsodyLogicHelpers.applyMandarinToneSandhi(texts, langs, tones, punct, explicit)
+        assertEquals(2, tones[0]) // 3+3 -> 2
+        assertEquals(3, tones[1])
+        assertEquals(2, tones[2]) // 不+4 -> 2
+        assertEquals(2, tones[4]) // 一+4 -> 2
+        assertEquals(4, tones[6]) // 一+1 -> 4
+        assertEquals(1, tones[8]) // 一+5 (neutral) stays 1
+        assertEquals(3, tones[10]) // explicitTone stays 3
+
+        val yoon = ProsodyLogicHelpers.pairJaYoonPhones(listOf("kʲ", "j", "a", "k"))
+        assertEquals(listOf(listOf("kʲ", "j"), listOf("a"), listOf("k")), yoon)
+
+        // groupAnnotationSpans merges closure+release+aspiration of same stop IPA, splits release->closure
+        val spans = listOf(
+            AnnotationSpanInput(0, 4, 0, 960, "pʰ", "closure"),
+            AnnotationSpanInput(4, 6, 960, 1440, "pʰ", "release"),
+            AnnotationSpanInput(6, 12, 1440, 2880, "pʰ", "aspiration"),
+            AnnotationSpanInput(12, 16, 2880, 3840, "pʰ", "closure"),
+            AnnotationSpanInput(16, 30, 3840, 7200, "a", "normal"),
+        )
+        val grouped = ProsodyLogicHelpers.groupAnnotationSpans(spans)
+        assertEquals(3, grouped.size)
+        assertEquals(3, grouped[0].size)
+        assertEquals("closure", grouped[1].single().phase)
+        assertEquals("a", grouped[2].single().ipa)
+    }
+
+    @Test
+    fun `ProsodyLogicHelpers avoids double pose_delta and merges diacritic ZH diphthongs`() {
+        val m33AtPeak = FloatArray(33) { 0f }
+        // Simulate VtlRequestParser writing VO (mCol=7, tCol=7) to BOTH m27Delta and t19Delta,
+        // and TRY (tCol=15 -> M33[18]) only to t19Delta.
+        val (dNoDup, dF0NoDup) = ProsodyLogicHelpers.computeBellDeltaM33AndF0(
+            m33AtPeak = m33AtPeak,
+            f0AtPeak = 150f,
+            m27Target = emptyMap(),
+            m27Delta = mapOf(7 to 0.2f),
+            t19Target = emptyMap(),
+            t19Delta = mapOf(7 to 0.2f, 15 to -0.5f),
+        )
+        assertEquals(0.2f, dNoDup[7], 1e-6f)
+        assertEquals(-0.5f, dNoDup[18], 1e-6f)
+        assertEquals(0f, dF0NoDup, 1e-6f)
+
+        // Combined target_params + pose_delta on VO and TRX (tCol=14 -> M33[17])
+        val (dCombo, _) = ProsodyLogicHelpers.computeBellDeltaM33AndF0(
+            m33AtPeak = m33AtPeak,
+            f0AtPeak = 150f,
+            m27Target = mapOf(7 to 0.3f),
+            m27Delta = mapOf(7 to 0.1f),
+            t19Target = mapOf(7 to 0.3f, 14 to -0.4f),
+            t19Delta = mapOf(7 to 0.1f, 14 to 0.05f),
+        )
+        assertEquals(0.4f, dCombo[7], 1e-6f)
+        assertEquals(-0.35f, dCombo[17], 1e-6f)
+
+        assertEquals("aʊ", ProsodyLogicHelpers.mergeZhDiphthong("a̝", "ʊ"))
+        assertEquals("eɪ", ProsodyLogicHelpers.mergeZhDiphthong("e̞", "ɪ"))
+        assertEquals(null, ProsodyLogicHelpers.mergeZhDiphthong("a", "n"))
+    }
+
+    @Test
+    fun `release modes unreleased stops and 21_5Hz trills match upstream behavior`() {
+        val n50 = 20
+        val frameT50 = DoubleArray(n50) { (it + 0.5) * 0.02 }
+        val m33 = FloatArray(n50 * 33) { 0f }
+        for (t in 0 until n50) {
+            m33[t * 33 + 7] = 0.25f // VO
+            m33[t * 33 + 6] = 0.2f // VS
+            m33[t * 33 + 15] = -0.3f // TS2
+            m33[t * 33 + 16] = 0.2f // TS3
+        }
+        val spans = listOf(
+            AnnotationSpanInput(0, 8, 0, 1920, "dⁿ", "closure"),
+            AnnotationSpanInput(8, 16, 1920, 3840, "dⁿ", "nasal_release"),
+            AnnotationSpanInput(16, 24, 3840, 5760, "dˡ", "closure"),
+            AnnotationSpanInput(24, 32, 5760, 7680, "dˡ", "lateral_release"),
+            AnnotationSpanInput(32, 48, 7680, 11520, "tˡ", "normal"),
+            AnnotationSpanInput(48, 64, 11520, 15360, "sˡ", "normal"),
+        )
+        for (t in 4 until 6) m33[t * 33 + 16] = -0.4f
+        CoreSynthesisPipeline.enforceReleaseModes50hz(m33, spans, frameT50, n50)
+        // dⁿ closure frames [0..1] sealed to VO <= -0.05; nasal_release frames [2..3]: VO >= 0.70, VS >= 0.85
+        assertTrue("Expected VO <= -0.05 on dⁿ closure, got ${m33[0 * 33 + 7]}", m33[0 * 33 + 7] <= -0.05f)
+        assertTrue("Expected VO >= 0.70 on nasal_release, got ${m33[2 * 33 + 7]}", m33[2 * 33 + 7] >= 0.70f)
+        assertTrue("Expected VS >= 0.85 on nasal_release, got ${m33[2 * 33 + 6]}", m33[2 * 33 + 6] >= 0.85f)
+        // dˡ closure frames [4..5] reset TS3 >= 0.0; lateral_release frames [6..7]: TS3 <= -0.90, TS2 >= 0.0
+        assertTrue("Expected TS3 >= 0.0 on dˡ closure, got ${m33[4 * 33 + 16]}", m33[4 * 33 + 16] >= 0.0f)
+        assertTrue("Expected TS3 <= -0.90 on lateral_release, got ${m33[6 * 33 + 16]}", m33[6 * 33 + 16] <= -0.90f)
+        assertTrue("Expected TS2 >= 0.0 on lateral_release, got ${m33[6 * 33 + 15]}", m33[6 * 33 + 15] >= 0.0f)
+        // normal valid plosive tˡ frames [8..11]: TS3 <= -0.85, TS2 >= 0.0
+        assertTrue("Expected TS3 <= -0.85 on normal tˡ, got ${m33[9 * 33 + 16]}", m33[9 * 33 + 16] <= -0.85f)
+        assertTrue("Expected TS2 >= 0.0 on normal tˡ, got ${m33[9 * 33 + 15]}", m33[9 * 33 + 15] >= 0.0f)
+        // fricative sˡ frames [12..15]: invalid lateral release is ignored by validator
+        assertEquals(0.2f, m33[13 * 33 + 16], 1e-6f)
+
+        // applyUnreleasedZeroPressureAndRa200hz drives trailing silence PR & RA to 0
+        val pr200 = FloatArray(40) { 600f }
+        val ra200 = FloatArray(40) { 0.25f }
+        val unrelSpans = listOf(
+            AnnotationSpanInput(0, 20, 0, 4800, "p̚", "hold"),
+            AnnotationSpanInput(20, 40, 4800, 9600, "sil", "silence"),
+        )
+        val mod = CoreSynthesisPipeline.applyUnreleasedZeroPressureAndRa200hz(pr200, ra200, unrelSpans)
+        assertTrue(mod[19])
+        assertTrue(mod[30])
+        assertTrue(pr200[19] < 50f)
+        assertEquals(0f, pr200[30], 1e-6f)
+        assertEquals(0f, ra200[30], 1e-6f)
+
+        // TrillModulator voiced r vs voiceless r̥
+        assertEquals("alveolar", TrillModulator.resolveTrillPlace("r"))
+        assertEquals("alveolar", TrillModulator.resolveTrillPlace("r̥"))
+        assertFalse(TrillModulator.isVoicelessTrill("r"))
+        assertTrue(TrillModulator.isVoicelessTrill("r̥"))
+
+        val mVoiced = FloatArray(15 * 33) { 0f }.apply {
+            for (t in 0 until 15) this[t * 33 + 20] = 500f
+        }
+        val mVoiceless = mVoiced.copyOf()
+        TrillModulator.applyTrillToM3350Hz(mVoiced, 15, listOf(TrillSpanInput(0.02, 0.28, "r")))
+        TrillModulator.applyTrillToM3350Hz(mVoiceless, 15, listOf(TrillSpanInput(0.02, 0.28, "r̥")))
+        val ttyVoiced = (2..12).map { mVoiced[it * 33 + 11] }
+        val ttyVoiceless = (2..12).map { mVoiceless[it * 33 + 11] }
+        assertTrue("Expected 21.5 Hz TTY oscillation > 0.3", (ttyVoiced.max() - ttyVoiced.min()) > 0.3f)
+        assertTrue("Expected distinct voiceless calibration curve", (0..10).any { abs(ttyVoiced[it] - ttyVoiceless[it]) > 0.05f })
+
+        val tract19 = List(40) { FloatArray(19) { 0f } }
+        val mod19 = TrillModulator.applyTrillToTract19(tract19, listOf(TrillSpanInput(0.01, 0.18, "r")), stepHz = 200.0)
+        val t19Tty = (4..34).map { mod19[it][11] }
+        assertTrue("Expected 200 Hz tract19 trill oscillation > 0.4", (t19Tty.max() - t19Tty.min()) > 0.4f)
+    }
+
+    @Test
+    fun `OOV aspirated stops with secondary diacritics preserve aspiration and voiced breathy keeps RA`() {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
+        var bankFile: File? = null
+        while (dir != null) {
+            val cand = File(dir, "app/src/main/assets/voxfigura/acoustic/canonical-m33-poses-narrow.json")
+            if (cand.isFile) {
+                bankFile = cand
+                break
+            }
+            dir = dir.parentFile
+        }
+        assumeTrue("Staged canonical-m33-poses-narrow.json required for unit test", bankFile != null)
+        val bank = CanonicalM33PoseBank.loadPoseBankFromJson(bankFile!!.readText(Charsets.UTF_8))
+
+        val pPlain = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "pʰ", isAspiration = true))
+        for (sym in listOf("pʰʷ", "kʰʷ", "pʲʰ", "t̪ʰ", "ts̪ʰ")) {
+            val pAsp = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, sym, isAspiration = true))
+            assertTrue("Expected PR >= 1100 for $sym aspiration, got ${pAsp[20]}", pAsp[20] >= 1100f)
+            assertTrue("Expected RA <= -0.02 for $sym aspiration, got ${pAsp[25]}", pAsp[25] <= -0.02f)
+            assertTrue("Expected ASP_G >= 0.07 for $sym aspiration, got ${pAsp[30]}", pAsp[30] >= 0.07f)
+
+            val pCls = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, sym, isClosure = true))
+            assertTrue("Expected PR >= 850 for $sym closure, got ${pCls[20]}", pCls[20] >= 850f)
+        }
+
+        val pw = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "pʰʷ", isAspiration = true))
+        assertTrue("Expected pʰʷ LP > pʰ LP + 0.35, got ${pw[4]} vs ${pPlain[4]}", pw[4] > pPlain[4] + 0.35f)
+        val pj = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "pʲʰ", isAspiration = true))
+        assertTrue("Expected pʲʰ TCX > pʰ TCX + 0.25, got ${pj[8]} vs ${pPlain[8]}", pj[8] > pPlain[8] + 0.25f)
+
+        val bhw = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "bʰʷ", isAspiration = true))
+        assertTrue("Expected voiced aspirated bʰʷ ASP_G >= 0.45, got ${bhw[30]}", bhw[30] >= 0.45f)
+        assertTrue("Expected voiced aspirated bʰʷ RA > 0, got ${bhw[25]}", bhw[25] > 0f)
+
+        // Defect #1: M33_RECOMPOSE_FROM_VOICED must not double-apply supraglottal diacritics
+        for ((devoicedSym, voicedSym) in listOf("ɹ̠̊ꟹ" to "ɹ̠ꟹ", "ɯ̟̥ᵝ" to "ɯ̟ᵝ", "ɯ̥̈ᵝ" to "ɯ̈ᵝ")) {
+            val dPhys = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, devoicedSym))
+            val vPhys = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, voicedSym))
+            for (col in intArrayOf(4, 5, 8, 9, 10, 11)) {
+                assertEquals("Supraglottal dim $col double-applied on $devoicedSym vs $voicedSym", vPhys[col], dPhys[col], 1e-4f)
+            }
+            assertTrue("Expected devoiced RA <= -0.35 on $devoicedSym, got ${dPhys[25]}", dPhys[25] <= -0.35f)
+        }
+
+        // Defect #2: U+1DA8 palatal modifier ᶨ matches OOV ʲ (fᶨ vs fʲ) and palatalizes tᶨ vs t
+        val pFSuper = CanonicalM33PoseBank.lookupPoseNormSync(bank, "fᶨ")
+        val pFStd = CanonicalM33PoseBank.lookupPoseNormSync(bank, "fʲ")
+        for (i in 0 until 20) {
+            assertEquals("Supraglottal dim $i mismatch between fᶨ and fʲ", pFStd[i], pFSuper[i], 1e-4f)
+        }
+        val pTSuper = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "tᶨ"))
+        val pTPlain = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "t"))
+        assertTrue("Expected tᶨ TCX > t TCX + 0.30, got ${pTSuper[8]} vs ${pTPlain[8]}", pTSuper[8] > pTPlain[8] + 0.30f)
+
+        // Defect #5: isClosure=true must prefer base closurePosesNorm before falling back to open posesNorm
+        for ((sym, baseSym) in listOf("ɡʷ" to "ɡ", "pʷ" to "p")) {
+            val clsDerived = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, sym, isClosure = true))
+            val openPose = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, sym, isClosure = false))
+            val baseCls = M33Contract.denormalizeM33(bank.closurePosesNorm[baseSym]!!)
+            assertTrue("Expected $sym closure LP > base closure LP", clsDerived[4] > baseCls[4] + 0.1f)
+            val diffOpen = (0 until 17).maxOf { kotlin.math.abs(clsDerived[it] - openPose[it]) }
+            assertTrue("Expected $sym closure to differ from open pose, max diff=$diffOpen", diffOpen > 0.15f)
+        }
+    }
+
+    @Test
+    fun `ProsodyLogicHelpers lengthens true trills matching upstream without affecting taps or lowered r`() {
+        for (sym in listOf("r", "r̥", "ˈr", "ʀ", "ʙ", "rː")) {
+            assertTrue("Expected $sym to be classified as trill", ProsodyLogicHelpers.isTrillPhone(sym))
+        }
+        for (sym in listOf("r̆", "r̞", "ɾ", "ɹ", "a", "sil", "sp", "pau", "")) {
+            assertTrue("Did not expect $sym to be classified as trill", !ProsodyLogicHelpers.isTrillPhone(sym))
+        }
+
+        assertEquals(182.4, ProsodyLogicHelpers.adjustTrillDurationMs("r", 151.0, 1.0), 1e-6)
+        assertEquals(227.4, ProsodyLogicHelpers.adjustTrillDurationMs("rː", 151.0, 1.0), 1e-6)
+        assertEquals(146.0, ProsodyLogicHelpers.adjustTrillDurationMs("r", 60.0, 1.0), 1e-6)
+        assertEquals(76.0, ProsodyLogicHelpers.adjustTrillDurationMs("r", 60.0, 2.0), 1e-6)
+        assertEquals(740.5, ProsodyLogicHelpers.adjustTrillDurationMs("rː", 740.0, 0.4), 1e-6)
+        assertEquals(750.0, ProsodyLogicHelpers.adjustTrillDurationMs("r", 760.0, 1.0), 1e-6)
+        assertEquals(60.0, ProsodyLogicHelpers.adjustTrillDurationMs("ɾ", 60.0, 1.0), 1e-6)
+        assertEquals(60.0, ProsodyLogicHelpers.adjustTrillDurationMs("r̞", 60.0, 1.0), 1e-6)
+    }
+}
