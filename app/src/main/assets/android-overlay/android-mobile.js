@@ -944,7 +944,7 @@
       }
 
       // Tool toggles disarm timeline so user can pan to destination and tap once to draw/edit
-      if (t.closest('.rt-cap.accent, .rt-phon-editor-button, .kf-dot')) {
+      if (t.closest('.rt-cap.accent, .kf-dot')) {
         disarmTimeline(rtShell);
       }
 
@@ -1033,7 +1033,7 @@
         if (
           t.closest('.rt-lanes-canvas, .vf-rt-arm-chip, .rt-toolbar, .vf-rt-pill-tray, .rt-phone-popover, .rt-phone-ctx, .rt-reading-menu, .rt-edit-dialog')
         ) {
-          if (!t.closest('.rt-cap.accent, .rt-phon-editor-button')) return;
+          if (!t.closest('.rt-cap.accent')) return;
         }
         disarmTimeline(armedShell);
       }, true);
@@ -2814,6 +2814,55 @@
     return 'exit';
   };
 
+  var cachedNativeVersion = null;
+  function getNativeAndroidVersion() {
+    if (cachedNativeVersion !== null) return cachedNativeVersion;
+    var ver = '';
+    try {
+      if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.getEngineInfo === 'function') {
+        var raw = window.VoxFiguraAndroid.getEngineInfo();
+        var info = raw ? JSON.parse(raw) : null;
+        if (info && info.versionName) {
+          ver = String(info.versionName).trim().replace(/^[vV]/, '').replace(/-(?:lite|offline[-_]?full)$/i, '');
+        }
+      }
+    } catch (_e) {
+      ver = '';
+    }
+    cachedNativeVersion = ver;
+    return ver;
+  }
+
+  function syncAndroidVersionAndSuppressWebUpdateModal() {
+    var nativeVer = getNativeAndroidVersion();
+    if (nativeVer) {
+      var targetTag = 'v' + nativeVer;
+      document.querySelectorAll('.settings-view .set-nav button .mono').forEach(function (el) {
+        var txt = (el.textContent || '').trim();
+        if (/^v\d+\.\d+\.\d+$/.test(txt) && txt !== targetTag) {
+          el.textContent = targetTag;
+        }
+      });
+      document.querySelectorAll('.about-pane .tree-tag.mono').forEach(function (el) {
+        var txt = (el.textContent || '').trim();
+        if (/^v\d+\.\d+\.\d+/.test(txt) && txt.indexOf(targetTag) !== 0) {
+          el.textContent = txt.replace(/^v\d+\.\d+\.\d+/, targetTag);
+        }
+      });
+    }
+    var masks = document.querySelectorAll('.vc-upd-mask');
+    for (var i = 0; i < masks.length; i++) {
+      var mask = masks[i];
+      if (!mask || mask.dataset.vfAutoClosed === '1') continue;
+      mask.dataset.vfAutoClosed = '1';
+      var closeBtn = mask.querySelector('button[aria-label="关闭检查更新弹窗"]');
+      if (closeBtn) closeBtn.click();
+      if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.openAppUpdater === 'function') {
+        window.VoxFiguraAndroid.openAppUpdater();
+      }
+    }
+  }
+
   var rafScheduled = false;
   function scheduleSync() {
     if (rafScheduled) return;
@@ -2824,6 +2873,7 @@
       syncOrientationControls();
       enhanceWorkbenchSubtabs();
       enhanceSettingsView();
+      syncAndroidVersionAndSuppressWebUpdateModal();
       syncNavHighlightAndTheme();
     });
   }
@@ -2876,8 +2926,7 @@
         if (!window.VoxFiguraAndroid || typeof window.VoxFiguraAndroid.openAppUpdater !== 'function') return;
         var btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
         if (!btn || btn.closest('.vc-upd-dialog') || btn.closest('#vf-mobile-more-sheet')) return;
-        if (!btn.closest('.settings-view, .about-pane, .header-tools, .topbar, .top-menu')) return;
-        var label = (btn.textContent || '').trim();
+        var label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
         if (btn.classList.contains('hdr-update-trigger') || /^(?:检查更新|检查更新与说明|发现新版本\s+v)/.test(label)) {
           ev.preventDefault();
           ev.stopPropagation();

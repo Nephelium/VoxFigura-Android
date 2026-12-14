@@ -4358,3 +4358,8 @@ html.vf-android-phone.vf-orient-portrait .mx-head-meta {
 .vf-android-phone .nle-trim {
   width: 14px !important;
 }
+
+/* Android 端隐藏时间轴顶栏「放大发声态」按钮 */
+.rt-phon-editor-button {
+  display: none !important;
+}

@@ -29,7 +29,7 @@ import java.util.UUID
 internal fun Route.registerAuxiliaryAndBridgeRoutes(
     sessionManager: EngineSessionManager?,
     cacheDir: File,
-    appVersionName: String,
+    @Suppress("UNUSED_PARAMETER") appVersionName: String,
     portProvider: () -> Int,
     compressedAudioDecoder: CompressedAudioDecoder? = null,
 ) {
@@ -106,6 +106,9 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
     }
 
     get("/api/app/update-check") {
+        // 内嵌网页包包含编译期写入的 APP_VERSION（桌面版 UpdateModal.vue）。
+        // Android 端版本检查与 APK 更新已统一由原生 AppUpdateManager / AppUpdateSheet 接管；
+        // 这里固定返回 "0.0.0"，确保 compareSemver("0.0.0", APP_VERSION) 恒为负，防止网页弹窗误触发或拉取桌面清单。
         val payload = buildJsonObject {
             put("ok", JsonPrimitive(true))
             put("source", JsonPrimitive("local-android"))
@@ -119,7 +122,8 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
                     put(
                         "channels",
                         buildJsonObject {
-                            put("public", buildJsonObject { put("version", JsonPrimitive(appVersionName)) })
+                            put("public", buildJsonObject { put("version", JsonPrimitive("0.0.0")) })
+                            put("hackathon", buildJsonObject { put("version", JsonPrimitive("0.0.0")) })
                         },
                     )
                 },

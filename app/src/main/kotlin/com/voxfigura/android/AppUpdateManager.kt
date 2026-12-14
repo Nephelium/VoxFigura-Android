@@ -660,7 +660,7 @@ class AppUpdateManager(private val context: Context) {
                     val buf = ByteArray(65_536)
                     var lastEmit = 0L
                     while (true) {
-                        if (Thread.currentThread().isInterrupted) {
+                        if (Thread.currentThread().isInterrupted || downloadJob?.isActive != true) {
                             throw CancellationException("已取消更新下载")
                         }
                         val n = input.read(buf)

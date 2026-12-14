@@ -558,4 +558,18 @@ class LocalEngineServerTest {
             ).second?.first,
         )
     }
+
+    @Test
+    fun `app update check stub never triggers web desktop update modal`() {
+        val resp = request("GET", "/api/app/update-check")
+        assertEquals(200, resp.status)
+        val obj = json.parseToJsonElement(resp.text()).jsonObject
+        assertEquals(true, obj["ok"]?.jsonPrimitive?.boolean)
+        assertEquals("local-android", obj["source"]?.jsonPrimitive?.content)
+        val manifest = obj["manifest"]!!.jsonObject
+        assertEquals("voxfigura/update-manifest", manifest["schema"]?.jsonPrimitive?.content)
+        val channels = manifest["channels"]!!.jsonObject
+        assertEquals("0.0.0", channels["public"]?.jsonObject?.get("version")?.jsonPrimitive?.content)
+        assertEquals("0.0.0", channels["hackathon"]?.jsonObject?.get("version")?.jsonPrimitive?.content)
+    }
 }

@@ -24,6 +24,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +52,12 @@ fun AppUpdateSheet(
     val ui by updateManager.uiState.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val flavorLabel = if (BuildConfig.BUNDLED_OFFLINE_MODELS) "离线全量版" else "轻量按需版"
+
+    LaunchedEffect(Unit) {
+        if (ui.lastCheck == null && !ui.checking && !ui.downloading) {
+            updateManager.checkForUpdates(manual = true)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -105,7 +112,12 @@ fun AppUpdateSheet(
                         VoxPill(
                             text = mode.label,
                             selected = ui.sourceMode == mode,
-                            onClick = { updateManager.setSourceMode(mode) },
+                            onClick = {
+                                if (!ui.downloading) {
+                                    updateManager.setSourceMode(mode)
+                                    scope.launch { updateManager.checkForUpdates(manual = true) }
+                                }
+                            },
                         )
                     }
                 }
