@@ -6,6 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Environment
 import android.provider.OpenableColumns
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteStatement
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +51,24 @@ interface McpSqliteDbFactory {
 
 class AndroidMcpSqliteDbFactory : McpSqliteDbFactory {
     override fun openReadOnly(dbFile: File): McpSqliteDb {
+        val bundled = runCatching {
+            val conn = BundledSQLiteDriver().open(dbFile.absolutePath, SQLITE_OPEN_READONLY)
+            try {
+                runCatching {
+                    conn.prepare("PRAGMA query_only = ON").use { it.step() }
+                }
+                BundledMcpSqliteDb(conn)
+            } catch (t: Throwable) {
+                runCatching { conn.close() }
+                throw t
+            }
+        }
+        if (bundled.isSuccess) return bundled.getOrThrow()
+        val err = bundled.exceptionOrNull()
+        if (err !is LinkageError) {
+            throw err ?: IllegalStateException("无法使用内置 SQLite 打开数据库: ${dbFile.name}")
+        }
+
         val db = SQLiteDatabase.openDatabase(
             dbFile.absolutePath,
             null,
@@ -57,6 +79,76 @@ class AndroidMcpSqliteDbFactory : McpSqliteDbFactory {
             db.rawQuery("PRAGMA query_only = ON", null).use { it.moveToFirst() }
         }
         return AndroidMcpSqliteDb(db)
+    }
+
+    private class BundledMcpSqliteDb(private val conn: SQLiteConnection) : McpSqliteDb {
+        private val connLock = Any()
+        @Volatile
+        private var closed = false
+
+        override fun query(sql: String, args: Array<String>?): List<List<String?>> =
+            queryWithColumns(sql, args).second
+
+        override fun queryWithColumns(sql: String, args: Array<String>?): Pair<List<String>, List<List<String?>>> =
+            synchronized(connLock) {
+                check(!closed) { "SQLite 连接已关闭" }
+                val rows = ArrayList<List<String?>>()
+                conn.prepare(sql).use { stmt ->
+                    bindArgs(stmt, args)
+                    val colCount = stmt.getColumnCount()
+                    val cols = List(colCount) { stmt.getColumnName(it) }
+                    while (stmt.step()) {
+                        rows.add(readStmtRow(stmt, colCount))
+                    }
+                    cols to rows
+                }
+            }
+
+        override fun queryEachRow(sql: String, args: Array<String>?, onRow: (List<String?>) -> Unit) {
+            synchronized(connLock) {
+                check(!closed) { "SQLite 连接已关闭" }
+                conn.prepare(sql).use { stmt ->
+                    bindArgs(stmt, args)
+                    val colCount = stmt.getColumnCount()
+                    while (stmt.step()) {
+                        onRow(readStmtRow(stmt, colCount))
+                    }
+                }
+            }
+        }
+
+        private fun bindArgs(stmt: SQLiteStatement, args: Array<String>?) {
+            if (args == null) return
+            for (i in args.indices) {
+                stmt.bindText(i + 1, args[i])
+            }
+        }
+
+        private fun readStmtRow(stmt: SQLiteStatement, colCount: Int): List<String?> {
+            val row = ArrayList<String?>(colCount)
+            for (i in 0 until colCount) {
+                val value = if (stmt.isNull(i)) {
+                    null
+                } else {
+                    when (stmt.getColumnType(i)) {
+                        1 -> stmt.getLong(i).toString()
+                        2 -> stmt.getDouble(i).toString()
+                        3 -> stmt.getText(i)
+                        else -> null
+                    }
+                }
+                row.add(value)
+            }
+            return row
+        }
+
+        override fun close() {
+            synchronized(connLock) {
+                if (closed) return
+                closed = true
+                conn.close()
+            }
+        }
     }
 
     private class AndroidMcpSqliteDb(private val db: SQLiteDatabase) : McpSqliteDb {
@@ -164,6 +256,16 @@ class McpDictBridge(
     private val defaultDownloadDirsProvider: () -> List<File> = { defaultAndroidDownloadDirs() },
 ) : AutoCloseable {
 
+    private data class ResolvedMcpTable(
+        val present: Boolean,
+        val isFts5: Boolean,
+        val useContentFallback: Boolean,
+        val physicalTable: String,
+        val logicalCols: List<String>,
+        val physicalByLogical: Map<String, String>,
+        val contentCols: List<String> = emptyList(),
+    )
+
     private data class SchemaInfo(
         val hasMcpdict: Boolean,
         val hasLangs: Boolean,
@@ -181,7 +283,11 @@ class McpDictBridge(
         val langsContentLangCol: String = "",
         val langsContentIpaCol: String = "",
         val langsContentNoteCol: String = "",
-    )
+        val mcpQueryTable: String = "mcpdict",
+        val mcpColToPhysical: Map<String, String> = emptyMap(),
+    ) {
+        fun mcpPhysCol(logical: String): String = mcpColToPhysical[logical] ?: logical
+    }
 
     private data class ExtractState(
         val state: String = "idle", // idle | extracting | ready | error
@@ -468,6 +574,86 @@ class McpDictBridge(
         return out
     }
 
+    private fun resolveTableColumns(
+        db: McpSqliteDb,
+        tableName: String,
+        tableNames: Set<String>,
+        required: Boolean,
+    ): ResolvedMcpTable {
+        if (tableName !in tableNames) {
+            if (required) throw IllegalArgumentException("数据库缺少汉字音典 $tableName 表")
+            return ResolvedMcpTable(false, false, false, tableName, emptyList(), emptyMap())
+        }
+        val tableSql = runCatching {
+            db.query("SELECT sql FROM sqlite_master WHERE name = ? LIMIT 1", arrayOf(tableName))
+                .firstOrNull()?.firstOrNull().orEmpty()
+        }.getOrDefault("")
+        val isFts5 = "using fts5" in tableSql.lowercase()
+        val directResult = runCatching {
+            val cols = db.query("PRAGMA table_info(${quoteIdent(tableName)})").mapNotNull { it.getOrNull(1) }
+            db.query("SELECT 1 FROM ${quoteIdent(tableName)} LIMIT 1")
+            cols
+        }
+        if (directResult.isSuccess && directResult.getOrThrow().isNotEmpty()) {
+            val cols = directResult.getOrThrow()
+            return ResolvedMcpTable(
+                present = true,
+                isFts5 = isFts5,
+                useContentFallback = false,
+                physicalTable = tableName,
+                logicalCols = cols,
+                physicalByLogical = cols.associateWith { it },
+            )
+        }
+        val contentTable = "${tableName}_content"
+        if (isFts5 && contentTable in tableNames) {
+            val parsedCols = parseFts5ColumnsFromSql(tableSql)
+            val cCols = db.query("PRAGMA table_info(${quoteIdent(contentTable)})").mapNotNull { it.getOrNull(1) }
+            val cColSet = cCols.toSet()
+            if (parsedCols.isNotEmpty() && "c0" in cColSet) {
+                val physMap = LinkedHashMap<String, String>(parsedCols.size)
+                val usableLogical = ArrayList<String>(parsedCols.size)
+                for (i in parsedCols.indices) {
+                    val col = parsedCols[i]
+                    val phys = "c$i"
+                    if (phys in cColSet) {
+                        physMap[col] = phys
+                        usableLogical.add(col)
+                    }
+                }
+                if (usableLogical.isNotEmpty()) {
+                    return ResolvedMcpTable(
+                        present = true,
+                        isFts5 = true,
+                        useContentFallback = true,
+                        physicalTable = contentTable,
+                        logicalCols = usableLogical,
+                        physicalByLogical = physMap,
+                        contentCols = cCols,
+                    )
+                }
+            }
+            if (required) {
+                throw IllegalArgumentException("当前 SQLite 无法读取 FTS5 表 $tableName 且无法解析 $contentTable 底表")
+            }
+        }
+        if (directResult.isFailure && required) {
+            val msg = directResult.exceptionOrNull()?.message.orEmpty()
+            if ("fts5" in msg.lowercase()) {
+                throw IllegalArgumentException("当前 SQLite 不支持 FTS5 模块且缺少 $contentTable 底表")
+            }
+            throw IllegalArgumentException("无法读取 $tableName 表：$msg")
+        }
+        return ResolvedMcpTable(
+            present = false,
+            isFts5 = isFts5,
+            useContentFallback = false,
+            physicalTable = tableName,
+            logicalCols = emptyList(),
+            physicalByLogical = emptyMap(),
+        )
+    }
+
     private fun inspectAndIndexDb(file: File): Pair<SchemaInfo, List<McpDictDialectRecord>> {
         if (!isSqliteMagic(readMagic(file, 16))) {
             throw IllegalArgumentException("文件不是有效的 SQLite 3 数据库")
@@ -486,49 +672,19 @@ class McpDictBridge(
                 throw IllegalArgumentException("数据库缺少 mcpdict 或 langs 字音表")
             }
 
-            val infoCols = db.query("PRAGMA table_info(info)").mapNotNull { it.getOrNull(1) }
-            val mcpCols = if (hasMcpdict) {
-                db.query("PRAGMA table_info(mcpdict)").mapNotNull { it.getOrNull(1) }
-            } else {
-                emptyList()
-            }
+            val infoResolved = resolveTableColumns(db, "info", tableNames, required = true)
+            val infoCols = infoResolved.logicalCols
+            val mcpResolved = resolveTableColumns(db, "mcpdict", tableNames, required = hasMcpdict && !hasLangs)
+            val mcpCols = mcpResolved.logicalCols
+            val langsResolved = resolveTableColumns(db, "langs", tableNames, required = hasLangs && !hasMcpdict)
+            val langsIsFts5 = langsResolved.isFts5
+            val langsUseContentFallback = langsResolved.useContentFallback
+            val langsCols = langsResolved.logicalCols
 
-            var langsIsFts5 = false
-            var langsUseContentFallback = false
-            var langsCols = emptyList<String>()
-            var langsContentCols = emptyList<String>()
-            if (hasLangs) {
-                val langsSql = runCatching {
-                    db.query("SELECT sql FROM sqlite_master WHERE name = 'langs' LIMIT 1").firstOrNull()?.firstOrNull().orEmpty()
-                }.getOrDefault("")
-                langsIsFts5 = "using fts5" in langsSql.lowercase()
-                val directResult = runCatching {
-                    val cols = db.query("PRAGMA table_info(langs)").mapNotNull { it.getOrNull(1) }
-                    db.query("SELECT 1 FROM langs LIMIT 1")
-                    cols
-                }
-                if (directResult.isSuccess && directResult.getOrThrow().isNotEmpty()) {
-                    langsCols = directResult.getOrThrow()
-                } else if (langsIsFts5 && "langs_content" in tableNames) {
-                    val parsedCols = parseFts5ColumnsFromSql(langsSql)
-                    val cCols = db.query("PRAGMA table_info(langs_content)").mapNotNull { it.getOrNull(1) }
-                    if (parsedCols.isNotEmpty() && cCols.any { it == "c0" }) {
-                        langsUseContentFallback = true
-                        langsCols = parsedCols
-                        langsContentCols = cCols
-                    } else if (!hasMcpdict) {
-                        throw IllegalArgumentException("当前系统 SQLite 不支持 FTS5 且无法解析 langs_content 底表")
-                    }
-                } else if (directResult.isFailure && !hasMcpdict) {
-                    val msg = directResult.exceptionOrNull()?.message.orEmpty()
-                    if ("fts5" in msg.lowercase()) {
-                        throw IllegalArgumentException("当前系统 SQLite 不支持 FTS5 模块且缺少 langs_content 底表")
-                    }
-                    throw IllegalArgumentException("无法读取 langs 字音表：$msg")
-                }
+            val infoSelectExpr = infoCols.joinToString(", ") { col ->
+                quoteIdent(infoResolved.physicalByLogical[col] ?: col)
             }
-
-            val rawRows = db.query("SELECT ${infoCols.joinToString(", ") { quoteIdent(it) }} FROM info")
+            val rawRows = db.query("SELECT $infoSelectExpr FROM ${quoteIdent(infoResolved.physicalTable)}")
             val mcpColSet = mcpCols.toSet()
             val items = ArrayList<McpDictDialectRecord>()
 
@@ -797,17 +953,12 @@ class McpDictBridge(
             val langsIpaCol = pickCol(langsCols, listOf("讀音", "读音", "ipa", "音"))
             val langsNoteCol = pickOptionalCol(langsCols, listOf("註釋", "注释", "note"))
 
-            fun mapContentCol(colName: String): String {
-                if (!langsUseContentFallback || colName.isEmpty()) return ""
-                val cIdx = langsCols.indexOf(colName)
-                if (cIdx < 0) return ""
-                val cand = "c$cIdx"
-                return if (cand in langsContentCols) cand else ""
-            }
+            fun mapContentCol(colName: String): String =
+                if (!langsUseContentFallback || colName.isEmpty()) "" else langsResolved.physicalByLogical[colName].orEmpty()
 
             val schemaInfo = SchemaInfo(
-                hasMcpdict = hasMcpdict,
-                hasLangs = hasLangs,
+                hasMcpdict = mcpResolved.present,
+                hasLangs = langsResolved.present,
                 langsIsFts5 = langsIsFts5,
                 langsUseContentFallback = langsUseContentFallback,
                 infoCols = infoCols,
@@ -822,6 +973,8 @@ class McpDictBridge(
                 langsContentLangCol = mapContentCol(langsLangCol),
                 langsContentIpaCol = mapContentCol(langsIpaCol),
                 langsContentNoteCol = mapContentCol(langsNoteCol),
+                mcpQueryTable = mcpResolved.physicalTable,
+                mcpColToPhysical = mcpResolved.physicalByLogical,
             )
             return schemaInfo to items
         } finally {
@@ -1576,8 +1729,9 @@ class McpDictBridge(
         val samples = ArrayList<String>()
         if (item.inWideTable && currentSchema.hasMcpdict) {
             if (srcCol !in currentSchema.mcpCols.toSet()) return emptyList()
-            val colQ = quoteIdent(srcCol)
-            val rows = db.query("SELECT $colQ FROM mcpdict WHERE $colQ IS NOT NULL AND $colQ != '' LIMIT 120")
+            val tblQ = quoteIdent(currentSchema.mcpQueryTable)
+            val colQ = quoteIdent(currentSchema.mcpPhysCol(srcCol))
+            val rows = db.query("SELECT $colQ FROM $tblQ WHERE $colQ IS NOT NULL AND $colQ != '' LIMIT 120")
             for (r in rows) {
                 val cell = r.firstOrNull()
                 if (!cell.isNullOrEmpty()) samples.add(cell)
@@ -1906,12 +2060,16 @@ class McpDictBridge(
 
         withReadDb { db ->
             if (currentSchema.hasMcpdict && currentSchema.charCol.isNotEmpty() && hasWideDialects) {
-                val charColQ = quoteIdent(currentSchema.charCol)
+                val tblQ = quoteIdent(currentSchema.mcpQueryTable)
+                val queryCols = currentSchema.mcpCols
+                val selectExpr = queryCols.joinToString(", ") { quoteIdent(currentSchema.mcpPhysCol(it)) }
+                val charColQ = quoteIdent(currentSchema.mcpPhysCol(currentSchema.charCol))
                 val placeholders = candChars.joinToString(", ") { "?" }
-                val (cols, rows) = db.queryWithColumns(
-                    "SELECT * FROM mcpdict WHERE $charColQ IN ($placeholders)",
+                val (_, rows) = db.queryWithColumns(
+                    "SELECT $selectExpr FROM $tblQ WHERE $charColQ IN ($placeholders)",
                     candChars.toTypedArray(),
                 )
+                val cols = queryCols
                 val charColIdx = cols.indexOf(currentSchema.charCol)
                 val sortedRows = if (charColIdx >= 0) {
                     rows.sortedBy { if (it.getOrNull(charColIdx) == firstCh) 0 else 1 }
@@ -2172,9 +2330,10 @@ class McpDictBridge(
                 if (srcCol !in currentSchema.mcpCols.toSet()) {
                     throw IllegalArgumentException("安全校验拒绝未在表列白名单中的方言键：$srcCol")
                 }
-                val charQ = quoteIdent(currentSchema.charCol)
-                val colQ = quoteIdent(srcCol)
-                db.queryEachRow("SELECT $charQ, $colQ FROM mcpdict WHERE $colQ IS NOT NULL AND $colQ != ''") { row ->
+                val tblQ = quoteIdent(currentSchema.mcpQueryTable)
+                val charQ = quoteIdent(currentSchema.mcpPhysCol(currentSchema.charCol))
+                val colQ = quoteIdent(currentSchema.mcpPhysCol(srcCol))
+                db.queryEachRow("SELECT $charQ, $colQ FROM $tblQ WHERE $colQ IS NOT NULL AND $colQ != ''") { row ->
                     val ch = row.getOrNull(0).orEmpty().trim()
                     val rawCell = row.getOrNull(1).orEmpty()
                     if (ch.isEmpty()) return@queryEachRow

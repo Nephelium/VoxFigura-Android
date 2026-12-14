@@ -1,5 +1,8 @@
 package com.voxfigura.android.core.server
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_CREATE
+import androidx.sqlite.driver.bundled.SQLITE_OPEN_READWRITE
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,6 +42,8 @@ class McpDictBridgeTest {
         val langsCols: List<String> = emptyList(),
         val langsRows: List<List<String?>> = emptyList(),
         val langsSql: String = "",
+        val infoSql: String = "",
+        val mcpSql: String = "",
         val simulateNoFts5Module: Boolean = false,
     )
 
@@ -75,6 +80,8 @@ class McpDictBridgeTest {
                     ),
                 )
                 put("langsSql", JsonPrimitive(payload.langsSql))
+                put("infoSql", JsonPrimitive(payload.infoSql))
+                put("mcpSql", JsonPrimitive(payload.mcpSql))
                 put("simulateNoFts5Module", JsonPrimitive(payload.simulateNoFts5Module))
             }.toString().toByteArray(Charsets.UTF_8)
             val fullBytes = SQLITE_MAGIC + encoded
@@ -114,6 +121,8 @@ class McpDictBridgeTest {
                     rowEl.jsonArray.map { cell -> if (cell is kotlinx.serialization.json.JsonNull) null else cell.jsonPrimitive.content }
                 } ?: emptyList(),
                 langsSql = obj["langsSql"]?.jsonPrimitive?.content.orEmpty(),
+                infoSql = obj["infoSql"]?.jsonPrimitive?.content.orEmpty(),
+                mcpSql = obj["mcpSql"]?.jsonPrimitive?.content.orEmpty(),
                 simulateNoFts5Module = obj["simulateNoFts5Module"]?.jsonPrimitive?.boolean ?: false,
             ).also { store[dbFile.canonicalPath] = it }
         }
@@ -130,7 +139,11 @@ class McpDictBridgeTest {
                     val trimmed = sql.trim()
                     if (trimmed.startsWith("SELECT name FROM sqlite_master")) {
                         val tables = mutableListOf(listOf("info"))
-                        if (payload.mcpCols.isNotEmpty()) tables.add(listOf("mcpdict"))
+                        if ("using fts5" in payload.infoSql.lowercase()) tables.add(listOf("info_content"))
+                        if (payload.mcpCols.isNotEmpty()) {
+                            tables.add(listOf("mcpdict"))
+                            if ("using fts5" in payload.mcpSql.lowercase()) tables.add(listOf("mcpdict_content"))
+                        }
                         if (payload.langsCols.isNotEmpty()) {
                             tables.add(listOf("langs"))
                             if ("using fts5" in payload.langsSql.lowercase()) {
@@ -139,24 +152,59 @@ class McpDictBridgeTest {
                         }
                         return listOf("name") to tables
                     }
+                    if (trimmed == "SELECT sql FROM sqlite_master WHERE name = ? LIMIT 1") {
+                        val tblSql = when (args?.firstOrNull()) {
+                            "info" -> payload.infoSql
+                            "mcpdict" -> payload.mcpSql
+                            "langs" -> payload.langsSql
+                            else -> ""
+                        }
+                        return listOf("sql") to listOf(listOf(tblSql))
+                    }
                     if (trimmed == "SELECT sql FROM sqlite_master WHERE name = 'langs' LIMIT 1") {
                         return listOf("sql") to listOf(listOf(payload.langsSql))
                     }
-                    if (trimmed == "PRAGMA table_info(info)") {
+                    if (trimmed == "PRAGMA table_info(\"info\")" || trimmed == "PRAGMA table_info(info)") {
+                        if (payload.simulateNoFts5Module && "using fts5" in payload.infoSql.lowercase()) {
+                            error("SQLiteException: no such module: fts5")
+                        }
                         return listOf("cid", "name") to payload.infoCols.mapIndexed { idx, c -> listOf(idx.toString(), c) }
                     }
-                    if (trimmed == "PRAGMA table_info(mcpdict)") {
+                    if (trimmed == "SELECT 1 FROM \"info\" LIMIT 1" || trimmed == "SELECT 1 FROM info LIMIT 1") {
+                        if (payload.simulateNoFts5Module && "using fts5" in payload.infoSql.lowercase()) {
+                            error("SQLiteException: no such module: fts5")
+                        }
+                        return listOf("1") to (if (payload.infoRows.isEmpty()) emptyList() else listOf(listOf("1")))
+                    }
+                    if (trimmed == "PRAGMA table_info(\"info_content\")") {
+                        val cNames = listOf("id") + payload.infoCols.indices.map { "c$it" }
+                        return listOf("cid", "name") to cNames.mapIndexed { idx, c -> listOf(idx.toString(), c) }
+                    }
+                    if (trimmed == "PRAGMA table_info(\"mcpdict\")" || trimmed == "PRAGMA table_info(mcpdict)") {
+                        if (payload.simulateNoFts5Module && "using fts5" in payload.mcpSql.lowercase()) {
+                            error("SQLiteException: no such module: fts5")
+                        }
                         return listOf("cid", "name") to payload.mcpCols.mapIndexed { idx, c -> listOf(idx.toString(), c) }
                     }
-                    if (trimmed == "PRAGMA table_info(langs)") {
+                    if (trimmed == "SELECT 1 FROM \"mcpdict\" LIMIT 1" || trimmed == "SELECT 1 FROM mcpdict LIMIT 1") {
+                        if (payload.simulateNoFts5Module && "using fts5" in payload.mcpSql.lowercase()) {
+                            error("SQLiteException: no such module: fts5")
+                        }
+                        return listOf("1") to (if (payload.mcpRows.isEmpty()) emptyList() else listOf(listOf("1")))
+                    }
+                    if (trimmed == "PRAGMA table_info(\"mcpdict_content\")") {
+                        val cNames = listOf("id") + payload.mcpCols.indices.map { "c$it" }
+                        return listOf("cid", "name") to cNames.mapIndexed { idx, c -> listOf(idx.toString(), c) }
+                    }
+                    if (trimmed == "PRAGMA table_info(\"langs\")" || trimmed == "PRAGMA table_info(langs)") {
                         if (payload.simulateNoFts5Module) error("SQLiteException: no such module: fts5")
                         return listOf("cid", "name") to payload.langsCols.mapIndexed { idx, c -> listOf(idx.toString(), c) }
                     }
-                    if (trimmed == "SELECT 1 FROM langs LIMIT 1") {
+                    if (trimmed == "SELECT 1 FROM \"langs\" LIMIT 1" || trimmed == "SELECT 1 FROM langs LIMIT 1") {
                         if (payload.simulateNoFts5Module) error("SQLiteException: no such module: fts5")
                         return listOf("1") to (if (payload.langsRows.isEmpty()) emptyList() else listOf(listOf("1")))
                     }
-                    if (trimmed == "PRAGMA table_info(langs_content)") {
+                    if (trimmed == "PRAGMA table_info(\"langs_content\")" || trimmed == "PRAGMA table_info(langs_content)") {
                         val cNames = listOf("id") + payload.langsCols.indices.map { "c$it" }
                         return listOf("cid", "name") to cNames.mapIndexed { idx, c -> listOf(idx.toString(), c) }
                     }
@@ -243,15 +291,25 @@ class McpDictBridgeTest {
                         }
                         return cols to out
                     }
-                    if (trimmed.startsWith("SELECT ") && trimmed.endsWith(" FROM info")) {
-                        val colsSpec = trimmed.removePrefix("SELECT ").removeSuffix(" FROM info")
+                    if (trimmed.startsWith("SELECT ") && (trimmed.endsWith(" FROM \"info\"") || trimmed.endsWith(" FROM info"))) {
+                        val tblSuffix = if (trimmed.endsWith(" FROM \"info\"")) " FROM \"info\"" else " FROM info"
+                        val colsSpec = trimmed.removePrefix("SELECT ").removeSuffix(tblSuffix)
                         val cols = colsSpec.split(",").map { unquote(it) }
                         val idxMap = payload.infoCols.withIndex().associate { it.value to it.index }
                         val outRows = payload.infoRows.map { r -> cols.map { c -> idxMap[c]?.let { r.getOrNull(it) } } }
                         return cols to outRows
                     }
-                    if (trimmed.contains("FROM mcpdict WHERE ") && trimmed.contains(" LIMIT 120")) {
-                        val colSpec = trimmed.substringAfter("SELECT ").substringBefore(" FROM mcpdict")
+                    if (trimmed.startsWith("SELECT ") && trimmed.endsWith(" FROM \"info_content\"")) {
+                        val colsSpec = trimmed.removePrefix("SELECT ").removeSuffix(" FROM \"info_content\"")
+                        val cols = colsSpec.split(",").map { unquote(it) }
+                        val outRows = payload.infoRows.map { r ->
+                            cols.map { c -> c.removePrefix("c").toIntOrNull()?.let { r.getOrNull(it) } }
+                        }
+                        return cols to outRows
+                    }
+                    if ((trimmed.contains("FROM \"mcpdict\" WHERE ") || trimmed.contains("FROM mcpdict WHERE ")) && trimmed.contains(" LIMIT 120")) {
+                        val marker = if ("FROM \"mcpdict\" WHERE " in trimmed) " FROM \"mcpdict\"" else " FROM mcpdict"
+                        val colSpec = trimmed.substringAfter("SELECT ").substringBefore(marker)
                         val colName = unquote(colSpec)
                         val cIdx = payload.mcpCols.indexOf(colName)
                         require(cIdx >= 0) { "Unknown column $colName" }
@@ -261,19 +319,58 @@ class McpDictBridgeTest {
                             .map { listOf(it) }
                         return listOf(colName) to outRows
                     }
-                    if (trimmed.startsWith("SELECT * FROM mcpdict WHERE ")) {
-                        val charColName = unquote(trimmed.substringAfter("WHERE ").substringBefore(" IN "))
+                    if (trimmed.contains("FROM \"mcpdict_content\" WHERE ") && trimmed.contains(" LIMIT 120")) {
+                        val colName = unquote(trimmed.substringAfter("SELECT ").substringBefore(" FROM \"mcpdict_content\""))
+                        val cIdx = colName.removePrefix("c").toIntOrNull() ?: -1
+                        val outRows = payload.mcpRows
+                            .mapNotNull { r -> r.getOrNull(cIdx)?.takeIf { it.isNotEmpty() } }
+                            .take(120)
+                            .map { listOf(it) }
+                        return listOf(colName) to outRows
+                    }
+                    if (trimmed.startsWith("SELECT ") && (trimmed.contains(" FROM \"mcpdict\" WHERE ") || trimmed.contains(" FROM mcpdict WHERE ")) && " IN (" in trimmed) {
+                        val fromTbl = if (" FROM \"mcpdict\" WHERE " in trimmed) " FROM \"mcpdict\" WHERE " else " FROM mcpdict WHERE "
+                        val selectPart = trimmed.substringAfter("SELECT ").substringBefore(fromTbl)
+                        val charColName = unquote(trimmed.substringAfter(fromTbl).substringBefore(" IN "))
                         val cIdx = payload.mcpCols.indexOf(charColName)
                         val targets = args?.toSet().orEmpty()
-                        val outRows = payload.mcpRows.filter { r -> r.getOrNull(cIdx) in targets }
-                        return payload.mcpCols to outRows
+                        val matched = payload.mcpRows.filter { r -> r.getOrNull(cIdx) in targets }
+                        return if (selectPart.trim() == "*") {
+                            payload.mcpCols to matched
+                        } else {
+                            val cols = selectPart.split(",").map { unquote(it) }
+                            val idxMap = payload.mcpCols.withIndex().associate { it.value to it.index }
+                            cols to matched.map { r -> cols.map { col -> idxMap[col]?.let { r.getOrNull(it) } } }
+                        }
                     }
-                    if (trimmed.contains("FROM mcpdict WHERE ") && !trimmed.contains("LIMIT")) {
-                        val selectPart = trimmed.substringAfter("SELECT ").substringBefore(" FROM mcpdict")
+                    if (trimmed.startsWith("SELECT ") && trimmed.contains(" FROM \"mcpdict_content\" WHERE ") && " IN (" in trimmed) {
+                        val selectPart = trimmed.substringAfter("SELECT ").substringBefore(" FROM \"mcpdict_content\" WHERE ")
+                        val charColPhys = unquote(trimmed.substringAfter(" FROM \"mcpdict_content\" WHERE ").substringBefore(" IN "))
+                        val cIdx = charColPhys.removePrefix("c").toIntOrNull() ?: -1
+                        val targets = args?.toSet().orEmpty()
+                        val matched = payload.mcpRows.filter { r -> r.getOrNull(cIdx) in targets }
+                        val cols = selectPart.split(",").map { unquote(it) }
+                        return cols to matched.map { r ->
+                            cols.map { c -> c.removePrefix("c").toIntOrNull()?.let { r.getOrNull(it) } }
+                        }
+                    }
+                    if ((trimmed.contains("FROM \"mcpdict\" WHERE ") || trimmed.contains("FROM mcpdict WHERE ")) && !trimmed.contains("LIMIT")) {
+                        val marker = if (" FROM \"mcpdict\"" in trimmed) " FROM \"mcpdict\"" else " FROM mcpdict"
+                        val selectPart = trimmed.substringAfter("SELECT ").substringBefore(marker)
                         val colParts = selectPart.split(",").map { unquote(it) }
                         val idx0 = payload.mcpCols.indexOf(colParts[0])
                         val idx1 = payload.mcpCols.indexOf(colParts[1])
                         require(idx0 >= 0 && idx1 >= 0) { "Unknown export columns: $colParts" }
+                        val outRows = payload.mcpRows
+                            .filter { r -> !r.getOrNull(idx1).isNullOrEmpty() }
+                            .map { r -> listOf(r.getOrNull(idx0), r.getOrNull(idx1)) }
+                        return colParts to outRows
+                    }
+                    if (trimmed.contains("FROM \"mcpdict_content\" WHERE ") && !trimmed.contains("LIMIT")) {
+                        val colParts = trimmed.substringAfter("SELECT ").substringBefore(" FROM \"mcpdict_content\"")
+                            .split(",").map { unquote(it) }
+                        val idx0 = colParts[0].removePrefix("c").toIntOrNull() ?: -1
+                        val idx1 = colParts[1].removePrefix("c").toIntOrNull() ?: -1
                         val outRows = payload.mcpRows
                             .filter { r -> !r.getOrNull(idx1).isNullOrEmpty() }
                             .map { r -> listOf(r.getOrNull(idx0), r.getOrNull(idx1)) }
@@ -825,6 +922,111 @@ class McpDictBridgeTest {
         } finally {
             testBridge.unmount(deleteCache = true)
             testBridge.close()
+        }
+    }
+
+    @Test
+    fun `real BundledSQLiteDriver opens FTS5 info mcpdict and langs tables natively and shadow fallback works`() = runBlocking {
+        // 1. Real SQLite FTS5 database matching modern osfans/MCPDict (info, mcpdict, and langs all FTS5)
+        val realDbFile = File(tempDir, "real_fts5_mcpdict.db")
+        val conn = BundledSQLiteDriver().open(
+            realDbFile.absolutePath,
+            SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE,
+        )
+        try {
+            fun execSql(sql: String, args: List<String> = emptyList()) {
+                conn.prepare(sql).use { stmt ->
+                    args.forEachIndexed { idx, v -> stmt.bindText(idx + 1, v) }
+                    stmt.step()
+                }
+            }
+            execSql(
+                """CREATE VIRTUAL TABLE info USING fts5("語言", "簡稱", "地點", "地圖集二分區", "音典分區", "聲調", "字表來源", "參考文獻", "字數", tokenize='unicode61')""",
+            )
+            execSql(
+                """CREATE VIRTUAL TABLE mcpdict USING fts5("漢字", "shh", tokenize='unicode61')""",
+            )
+            execSql(
+                """CREATE VIRTUAL TABLE langs USING fts5("字組", "語言", "讀音", "註釋", tokenize='unicode61')""",
+            )
+
+            val shTones = """{"1":["53","陰平"],"5":["34","陰去"]}"""
+            val gzTones = """{"1":["55","陰平"],"2":["35","陰上"],"3":["33","陰去"]}"""
+            execSql(
+                """INSERT INTO info("語言", "簡稱", "地點", "地圖集二分區", "音典分區", "聲調", "字表來源", "參考文獻", "字數") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                listOf("上海話", "shh", "上海市", "吳語－太湖片", "兩浙－上海", shTones, "實測吳語", "文獻A", "8000"),
+            )
+            execSql(
+                """INSERT INTO info("語言", "簡稱", "地點", "地圖集二分區", "音典分區", "聲調", "字表來源", "參考文獻", "字數") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                listOf("廣州話", "gz", "廣東省 廣州市", "粵語－廣府片", "粵語－廣州", gzTones, "實測粵語", "文獻B", "9000"),
+            )
+            execSql("""INSERT INTO mcpdict("漢字", "shh") VALUES (?, ?)""", listOf("水", "sɿ5"))
+            execSql("""INSERT INTO langs("字組", "語言", "讀音", "註釋") VALUES (?, ?, ?, ?)""", listOf("水", "gz", "sɵy3", "實測讀音"))
+        } finally {
+            conn.close()
+        }
+
+        val apkFile = File(tempDir, "MCPDict-real-fts5.APK")
+        writeSyntheticApk(apkFile, realDbFile.readBytes())
+        val realBridge = McpDictBridge(
+            cacheRootDir = File(tempDir, "real-fts5-cache"),
+            dbFactory = AndroidMcpSqliteDbFactory(),
+        )
+        try {
+            val (st, _) = realBridge.mount(apkFile.absolutePath)
+            assertEquals(202, st)
+            for (i in 0 until 80) {
+                val extractSt = realBridge.statusJson()["extraction"]!!.jsonObject["state"]!!.jsonPrimitive.content
+                if (extractSt == "ready" || extractSt == "error") break
+                Thread.sleep(25)
+            }
+            assertEquals("ready", realBridge.statusJson()["extraction"]!!.jsonObject["state"]!!.jsonPrimitive.content)
+            assertTrue(realBridge.statusJson()["mounted"]!!.jsonPrimitive.boolean)
+            val cat = realBridge.getCatalog()
+            assertEquals(2, cat["items"]!!.jsonArray.size)
+
+            val luRes = realBridge.lookupChar("水")
+            val entries = luRes["items"]!!.jsonArray.associate { it.jsonObject["langKey"]!!.jsonPrimitive.content to it.jsonObject }
+            assertTrue("shh" in entries)
+            assertTrue("gz" in entries)
+
+            val expGz = realBridge.exportDialect("gz")
+            val gzWords = expGz["entries"]!!.jsonArray.associate { it.jsonObject["word"]!!.jsonPrimitive.content to it.jsonObject }
+            assertEquals("sɵy˧˧", gzWords["水"]!!["ipa"]!!.jsonPrimitive.content)
+
+            val expShh = realBridge.exportDialect("shh")
+            val shhWords = expShh["entries"]!!.jsonArray.associate { it.jsonObject["word"]!!.jsonPrimitive.content to it.jsonObject }
+            assertEquals("sɿ˧˦", shhWords["水"]!!["ipa"]!!.jsonPrimitive.content)
+        } finally {
+            realBridge.unmount(deleteCache = true)
+            realBridge.close()
+        }
+
+        // 2. Fallback verification: when system SQLite throws FTS5 error even on info & mcpdict, *_content shadow tables recover
+        val simDir = File(tempDir, "sim-fts5-info-fallback").apply { mkdirs() }
+        val simDb = File(simDir, "fts5_info.db")
+        val factory = InMemoryMcpSqliteFactory()
+        val syn = syntheticPayload()
+        factory.writeFakeDbFile(
+            simDb,
+            syn.copy(
+                infoSql = """CREATE VIRTUAL TABLE info USING fts5("語言", "簡稱", "地點", "地圖集二分區", "音典分區", "聲調", "字表來源", "參考文獻", "字數", tokenize='unicode61')""",
+                mcpSql = """CREATE VIRTUAL TABLE mcpdict USING fts5("漢字", "shh", "csl", "nanc", "fkq", "廣韻", "中原音韻", "中唐", "鄭張上古", "白－沙上古", tokenize='unicode61')""",
+                simulateNoFts5Module = true,
+            ),
+        )
+        val simBridge = McpDictBridge(cacheRootDir = File(simDir, "cache"), dbFactory = factory)
+        try {
+            val (mountSt, _) = simBridge.mount(simDb.absolutePath)
+            assertEquals(200, mountSt)
+            val luBody = simBridge.lookupChar("水")
+            assertTrue(luBody["items"]!!.jsonArray.isNotEmpty())
+            val expBody = simBridge.exportDialect("shh")
+            val words = expBody["entries"]!!.jsonArray.associate { it.jsonObject["word"]!!.jsonPrimitive.content to it.jsonObject }
+            assertTrue(words.containsKey("水"))
+        } finally {
+            simBridge.unmount(deleteCache = true)
+            simBridge.close()
         }
     }
 }

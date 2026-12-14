@@ -11,6 +11,7 @@ serializationJson = "1.8.1"
 ktor = "3.1.2"
 onnxruntimeAndroid = "1.32.0"
 quickjsKt = "1.0.5"
+androidxSqlite = "2.7.1"
 junit = "4.13.2"
 
 [libraries]
@@ -37,6 +38,8 @@ ktor-server-cio = { group = "io.ktor", name = "ktor-server-cio-jvm", version.ref
 
 onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 quickjs-kt-android = { group = "io.github.dokar3", name = "quickjs-kt-android", version.ref = "quickjsKt" }
+androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "androidxSqlite" }
+androidx-sqlite-bundled-jvm = { group = "androidx.sqlite", name = "sqlite-bundled-jvm", version.ref = "androidxSqlite" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

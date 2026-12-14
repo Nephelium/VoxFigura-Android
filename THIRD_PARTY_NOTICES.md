@@ -18,6 +18,7 @@
 - **QuickJS / `quickjs-kt-android` (`io.github.dokar3:quickjs-kt-android`)** — `MIT`
 - **Ktor Server CIO (`io.ktor:ktor-server-*`) & Kotlinx Serialization / Coroutines** — `Apache-2.0`
 - **AndroidX Core / Activity / Compose / WebKit / Lifecycle** — `Apache-2.0`
+- **AndroidX SQLite Bundled (`androidx.sqlite:sqlite-bundled:2.7.1`, with SQLite FTS5 & 16 KB ELF alignment)** — `Apache-2.0` & `SQLite Public Domain`
 
 ## 3. Bundled Micro-Models & On-Demand AI Extensions
 

@@ -31,6 +31,7 @@ dependencies {
     api(project(":core:g2p"))
     implementation(project(":core:native-dsp"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.sqlite.bundled)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.ktor.server.core) {
@@ -41,4 +42,5 @@ dependencies {
     }
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.sqlite.bundled.jvm)
 }

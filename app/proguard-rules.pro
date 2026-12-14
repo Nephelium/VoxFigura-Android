@@ -2,6 +2,7 @@
 -keep class ai.onnxruntime.** { *; }
 -keep class com.dokar.quickjs.** { *; }
 -keep class com.voxfigura.android.core.nativedsp.** { *; }
+-keep class androidx.sqlite.** { *; }
 
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
 
