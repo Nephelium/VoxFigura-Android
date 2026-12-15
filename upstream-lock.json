@@ -1,6 +1,6 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "36db15a9e7432856235bcbeb3ef97bc234bdf154",
+  "upstream_commit": "88afaa9dd1c7a9953dd130b999d5c617e9bfcb4e",
   "upstream_dirty": false,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
@@ -1009,6 +1009,19 @@
       "target_sha256": "9d9215d700e404e63f85cc42beef3a900b1369e8473825ca62a6bf7b0ee01f42"
     },
     {
+      "id": "dicts/sinitic-dialects-v1/beida-18.tsv.vfgz",
+      "category": "dictionary",
+      "tier": "bundled",
+      "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/beida-18.tsv.gz",
+      "upstream_sha256": "a743a535f48a740bc191ca403c2f5821a4ba398b7704927ba25511754f54cf93",
+      "upstream_bytes": 239083,
+      "target_rel": "dicts/sinitic-dialects-v1/beida-18.tsv.vfgz",
+      "compress_gz": false,
+      "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
+      "target_bytes": 239083,
+      "target_sha256": "a743a535f48a740bc191ca403c2f5821a4ba398b7704927ba25511754f54cf93"
+    },
+    {
       "id": "dicts/sinitic-dialects-v1/cmn-cd.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
@@ -1039,13 +1052,13 @@
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/manifest.json",
-      "upstream_sha256": "bf608a0745ae19e6deadbe8e2e0b8fd0f79b7b272619f9d2c186e815aed4033c",
-      "upstream_bytes": 4941,
+      "upstream_sha256": "542e6648de6a39cab0bbcc47c557b529a5da1d6bc1b69958d09271ad2aa23165",
+      "upstream_bytes": 5866,
       "target_rel": "dicts/sinitic-dialects-v1/manifest.json",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 4941,
-      "target_sha256": "bf608a0745ae19e6deadbe8e2e0b8fd0f79b7b272619f9d2c186e815aed4033c"
+      "target_bytes": 5866,
+      "target_sha256": "542e6648de6a39cab0bbcc47c557b529a5da1d6bc1b69958d09271ad2aa23165"
     },
     {
       "id": "dicts/sinitic-dialects-v1/nan-tw-itaigi.tsv.vfgz",
@@ -1402,27 +1415,27 @@
       "id": "anatomy/meta_JD2.json",
       "category": "anatomy",
       "tier": "bundled",
-      "upstream_rel": "dist-public-engine/prewarm/meta_JD2.json",
-      "upstream_sha256": "f7cf748262e8d2991716285340c97b3af31315cb838eec816a83df6790ba4f35",
-      "upstream_bytes": 108540,
+      "upstream_rel": "engine/dense_channel.py!metadata(JD2)",
+      "upstream_sha256": "2825268bd5ef25dc989f80c23c3fa45a9c97972ef4e7e4d678d8100b2ffeef1e",
+      "upstream_bytes": 110043,
       "target_rel": "anatomy/meta_JD2.json",
       "compress_gz": false,
       "license": "GPL-3.0-or-later (VTL 2.4)",
-      "target_bytes": 108540,
-      "target_sha256": "f7cf748262e8d2991716285340c97b3af31315cb838eec816a83df6790ba4f35"
+      "target_bytes": 110043,
+      "target_sha256": "2825268bd5ef25dc989f80c23c3fa45a9c97972ef4e7e4d678d8100b2ffeef1e"
     },
     {
       "id": "anatomy/meta_W02.json",
       "category": "anatomy",
       "tier": "bundled",
-      "upstream_rel": "dist-public-engine/prewarm/meta_W02.json",
-      "upstream_sha256": "33ff1bc454608c94a647251352849eab005dda7beaf7f402fa178286e3a525c9",
-      "upstream_bytes": 116490,
+      "upstream_rel": "engine/dense_channel.py!metadata(W02)",
+      "upstream_sha256": "a0844fc310c78f96fa43b6fd1814c703662a5023770bec52ed97885b853c5975",
+      "upstream_bytes": 119725,
       "target_rel": "anatomy/meta_W02.json",
       "compress_gz": false,
       "license": "GPL-3.0-or-later (VTL 2.4)",
-      "target_bytes": 116490,
-      "target_sha256": "33ff1bc454608c94a647251352849eab005dda7beaf7f402fa178286e3a525c9"
+      "target_bytes": 119725,
+      "target_sha256": "a0844fc310c78f96fa43b6fd1814c703662a5023770bec52ed97885b853c5975"
     },
     {
       "id": "models/swift-f0.onnx",
@@ -1462,6 +1475,19 @@
       "license": "SIL OFL 1.1",
       "target_bytes": 4565,
       "target_sha256": "713432cfd3a6a60561d33df1f5fcfc8c158e53867af5349b3563ae4328ca7565"
+    },
+    {
+      "id": "licenses/beidasinitic-cc-by-4.0.txt",
+      "category": "license",
+      "tier": "bundled",
+      "upstream_rel": "public/licenses/beidasinitic-cc-by-4.0.txt",
+      "upstream_sha256": "d44b98c9d1c442e473aa13543fbaf5ba4e125828bc612c01274e5f815413f055",
+      "upstream_bytes": 19048,
+      "target_rel": "licenses/beidasinitic-cc-by-4.0.txt",
+      "compress_gz": false,
+      "license": "Attribution",
+      "target_bytes": 19048,
+      "target_sha256": "d44b98c9d1c442e473aa13543fbaf5ba4e125828bc612c01274e5f815413f055"
     },
     {
       "id": "licenses/cc-by-sa-4.0.txt",
@@ -1650,13 +1676,13 @@
       "category": "license",
       "tier": "bundled",
       "upstream_rel": "public/licenses/sinitic-dialects-attribution.txt",
-      "upstream_sha256": "5f14def54c107f14194749c082a43beb19961d60e280a426df255955f67aac5e",
-      "upstream_bytes": 3129,
+      "upstream_sha256": "33ed5903b66951344946b166c67644aa0f66f9264af1850cde72474d00822eb4",
+      "upstream_bytes": 3473,
       "target_rel": "licenses/sinitic-dialects-attribution.txt",
       "compress_gz": false,
       "license": "Attribution",
-      "target_bytes": 3129,
-      "target_sha256": "5f14def54c107f14194749c082a43beb19961d60e280a426df255955f67aac5e"
+      "target_bytes": 3473,
+      "target_sha256": "33ed5903b66951344946b166c67644aa0f66f9264af1850cde72474d00822eb4"
     },
     {
       "id": "licenses/stk.txt",
@@ -1814,7 +1840,7 @@
       "mirror_rel": "browser-models/DPDFNet-7f0575a5cec0ba4f.onnx",
       "upstream_bundle_rel": "engine/model_bundle/ptb/resources/neural/dpdfnet2_48khz_hr.onnx",
       "bundled_in_offline_full": true,
-      "license": "MIT / Upstream DPDFNet2"
+      "license": "Apache-2.0 / Upstream DPDFNet2"
     },
     {
       "id": "Vox2Spk-Lite.onnx",
@@ -1847,8 +1873,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 341459,
-      "target_sha256": "51281d04c109e9b96eef6c14af56ba2bf9e80a09e90255de1a9936af1ffb32bb",
+      "target_bytes": 342077,
+      "target_sha256": "1c9cfa1e3cee5224b2a66dde3e9c9724d52c474f0388a170b2f6007c151c3268",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2155,10 +2181,10 @@
   ],
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
-    "manifest_bytes": 78487,
-    "manifest_sha256": "57660ee37257ba59baa9de64d039b01d06f5cf472a89acdaaf8a49533a346aca",
-    "file_count": 466,
-    "total_bytes": 36073634
+    "manifest_bytes": 78657,
+    "manifest_sha256": "d2f8600ad825b63f11f571619bb3e3a259fc46667f43de9a688e192d6c4f36fb",
+    "file_count": 467,
+    "total_bytes": 36148294
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

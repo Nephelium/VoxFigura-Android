@@ -506,7 +506,8 @@ class McpDictBridgeTest {
             assertEquals("pai˨˩˦", byKey["中原音韻::0"]!!["readings"]!!.jsonArray[0].jsonObject["ipa"]!!.jsonPrimitive.content)
             assertTrue(byKey["中原音韻::0"]!!["readings"]!!.jsonArray[0].jsonObject["note"]!!.jsonPrimitive.content.contains("入派三聲"))
             assertEquals("praːɡ", byKey["鄭張上古"]!!["readings"]!!.jsonArray[0].jsonObject["ipa"]!!.jsonPrimitive.content)
-            assertEquals("pˤrak̚", byKey["白－沙上古"]!!["readings"]!!.jsonArray[0].jsonObject["ipa"]!!.jsonPrimitive.content)
+            assertEquals("pˤrak", byKey["白－沙上古"]!!["readings"]!!.jsonArray[0].jsonObject["ipa"]!!.jsonPrimitive.content)
+            assertEquals("pˤrak", byKey["白－沙上古"]!!["readings"]!!.jsonArray[0].jsonObject["displayIpa"]!!.jsonPrimitive.content)
 
             val exported = bridge.exportDialect("鄭張上古")
             assertEquals(MCPDICT_CLEANER_VERSION, exported["cleanerVersion"]!!.jsonPrimitive.int)
@@ -743,7 +744,13 @@ class McpDictBridgeTest {
 
             val (lCode, lBody) = callApi("GET", "/api/lexicons/mcpdict/lookup?char=%E6%B0%B4&ipa_only=1")
             assertEquals(200, lCode)
-            assertTrue(json.parseToJsonElement(lBody).jsonObject["items"]!!.jsonArray.isNotEmpty())
+            val lookupItems = json.parseToJsonElement(lBody).jsonObject["items"]!!.jsonArray
+            assertTrue(lookupItems.isNotEmpty())
+            val firstReading = lookupItems[0].jsonObject["readings"]!!.jsonArray[0].jsonObject
+            assertTrue(
+                "Expected wire lookup reading to expose non-empty displayIpa",
+                firstReading["displayIpa"]?.jsonPrimitive?.content?.isNotEmpty() == true,
+            )
 
             val (eCode, eBody) = callApi("POST", "/api/lexicons/mcpdict/export-dialect", """{"langKey":"廣韻::7"}""")
             assertEquals(200, eCode)
@@ -846,10 +853,10 @@ class McpDictBridgeTest {
         assertEquals(listOf("pʷa˧˥", "kʲi˧˧", "paʔ˧˧"), glide.map { it.ipa })
 
         val oc = McpDictNormalizer.normalizeHistoricalOcCell("*hljwiq / *pˤraːk", "old_chinese")
-        assertEquals(listOf("l̥jwiʔ", "pˤraːk̚"), oc.map { it.ipa })
+        assertEquals(listOf("l̥jwiʔ", "pˤraːk"), oc.map { it.ipa })
 
-        // Wave A4.8 CLEANER_VERSION=2 regressions: version bump, complementary dialect rules, romanization rejection, toneless & cache version
-        assertEquals(2, MCPDICT_CLEANER_VERSION)
+        // Wave A4.8 + v1.1.3 CLEANER_VERSION=3 regressions: version bump, complementary dialect rules, romanization rejection, toneless & cache version
+        assertEquals(3, MCPDICT_CLEANER_VERSION)
 
         val jyutpingSamples = List(15) { idx -> if (idx % 2 == 0) "gwong2" else "tshing1, aa3" }
         val jyutItem = McpDictDialectRecord(
@@ -897,7 +904,7 @@ class McpDictBridgeTest {
         assertEquals("complementary", cdRule?.kind)
         assertEquals("builtin:dia-cmn-cd", cdRule?.builtinId)
 
-        // Stale v1 probe-cache.json must be ignored when cleanerVersion != 2
+        // Stale v2 probe-cache.json must be ignored when cleanerVersion != 3
         val cacheDirTest = File(tempDir, "stale-probe-test")
         val testBridge = McpDictBridge(cacheRootDir = cacheDirTest, dbFactory = InMemoryMcpSqliteFactory())
         try {
@@ -908,7 +915,7 @@ class McpDictBridgeTest {
             assertEquals(200, mountSt)
             val fp = "${dbF.absolutePath}:${dbF.length()}:${dbF.lastModified()}"
             File(testBridge.cacheDir, "probe-cache.json").writeText(
-                """{"fingerprint":"$fp","cleanerVersion":1,"probes":{"shh":{"synthTier":"lookup_only","probeReason":"stale"}}}""",
+                """{"fingerprint":"$fp","cleanerVersion":2,"probes":{"shh":{"synthTier":"lookup_only","probeReason":"stale"}}}""",
                 Charsets.UTF_8,
             )
             val reloadedBridge = McpDictBridge(cacheRootDir = cacheDirTest, dbFactory = InMemoryMcpSqliteFactory())
@@ -923,6 +930,61 @@ class McpDictBridgeTest {
             testBridge.unmount(deleteCache = true)
             testBridge.close()
         }
+
+        // v1.1.3 CLEANER_VERSION=3 normalizer parity (upstream 1dd60ef):
+        // 1. msoeg entering-tone uvular -q preserved (never corrupted to ʔ)
+        val msoegCell = (List(17) { "x" } + listOf("sɑq", "心開一唐入", "宕", "開一宕心", "鐸", "鐸", "蘇各")).joinToString("/")
+        val msoegReadings = McpDictNormalizer.normalizeGyPackedCell(msoegCell, 17)
+        assertEquals(1, msoegReadings.size)
+        assertEquals("sɑq", msoegReadings[0].displayIpa)
+        assertEquals("sɑq̚˧", msoegReadings[0].ipa)
+
+        // 2. Baxter-Sagart phonetic (r) & Cə. preserved in displayIpa, cleaned in synth ipa; ejective ʼ & OC apostrophe rules
+        val bs1 = McpDictNormalizer.normalizeHistoricalOcCell("Cə．rˤak－s", "baisha").single()
+        assertEquals("Cə.rˤak-s", bs1.displayIpa)
+        assertEquals("rˤaks", bs1.ipa)
+        val bs2 = McpDictNormalizer.normalizeHistoricalOcCell("［g］（r）u", "baisha").single()
+        assertEquals("[ɡ](r)u", bs2.displayIpa)
+        assertEquals("ɡu", bs2.ipa)
+        val bs3 = McpDictNormalizer.normalizeHistoricalOcCell("*N-pˤrak", "baisha").single()
+        assertEquals("N-pˤrak", bs3.displayIpa)
+        assertEquals("mpˤrak", bs3.ipa)
+        val ocPre = McpDictNormalizer.normalizeHistoricalOcCell("C.rˤah", "old_chinese").single()
+        assertEquals("C.rˤah", ocPre.displayIpa)
+        assertEquals("rˤah", ocPre.ipa)
+        val ocApost = McpDictNormalizer.normalizeHistoricalOcCell("kloːmʔ' / k'a", "old_chinese")
+        assertEquals(listOf("kloːmʔ", "ka"), ocApost.map { it.ipa })
+        val ocEjective = McpDictNormalizer.normalizeHistoricalOcCell("pʼa", "old_chinese").single()
+        assertEquals("pʼa", ocEjective.ipa)
+
+        // 3. Sole superscript vowel promotion (replaceFirst), Vⁿ -> Ṽ, homoglyphs, mid-contour 0 -> ˩, post-vocalic glides
+        val v3Tones = mapOf("1" to ("3204" to "阴平"))
+        val v3Cell = McpDictNormalizer.normalizeMcpDictCell("tɕʰʑᵉ1, mæⁿ1, łau1, siǝu1", v3Tones)
+        val byDisp = v3Cell.associate { it.displayIpa to it.ipa }
+        assertEquals("tɕʰʑe˧˨˩˦", byDisp["tɕʰʑᵉ˧˨˩˦"])
+        assertEquals("mæ̃˧˨˩˦", byDisp["mæⁿ˧˨˩˦"])
+        assertEquals("ɬau˧˨˩˦", byDisp["ɬau˧˨˩˦"])
+        assertEquals("siəu˧˨˩˦", byDisp["siəu˧˨˩˦"])
+
+        val homo = McpDictNormalizer.normalizeMcpDictCell("ɂa1, şɿ1, ǳa1, mãⁿ1, tɕʰᵉᵉ1", v3Tones)
+        assertEquals(
+            listOf("ʔa˧˨˩˦", "ʂɿ˧˨˩˦", "dza˧˨˩˦", "mã˧˨˩˦", "tɕʰe˧˨˩˦"),
+            homo.map { it.ipa },
+        )
+
+        val glideV3 = McpDictNormalizer.normalizeMcpDictCell("koᵘ33, pᵘa35", mapOf("33" to ("33" to "陰平"), "35" to ("35" to "陰上")))
+        assertEquals(listOf("kou̯˧˧", "pʷa˧˥"), glideV3.map { it.ipa })
+        assertEquals(listOf("koᵘ˧˧", "pᵘa˧˥"), glideV3.map { it.displayIpa })
+
+        // 4. Unmapped single-digit tone class must NOT fabricate a fake Chao pitch when tonesMap is non-empty
+        val unmapped = McpDictNormalizer.normalizeMcpDictCell(
+            "nu4",
+            mapOf("1" to ("35" to "阴平"), "5" to ("24" to "去")),
+        ).single()
+        assertEquals("nu", unmapped.ipa)
+        assertEquals("nu", unmapped.displayIpa)
+        assertEquals("4", unmapped.toneClass)
+        assertTrue(unmapped.note.contains("未定义调类:4"))
     }
 
     @Test

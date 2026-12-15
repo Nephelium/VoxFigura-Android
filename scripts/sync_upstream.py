@@ -46,7 +46,7 @@ ONDEMAND_PACKS = {
     "Tract2Vox-Lite.onnx": ("core-synth", "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_lite.onnx", "Tract2Vox-Lite", "声道特征神经声码器", "VoxFigura Model Weights (Research/Check Upstream)"),
     "Vox2Tract-Lite.onnx": ("mirror-inversion", "engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx", "Vox2Tract-Lite", "声学反演声道构音重建模型", "VoxFigura Model Weights (Research/Check Upstream)"),
     "Vox2Align-Lite.onnx": ("mirror-inversion", "engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx", "Vox2Align-Lite v2", "语音音素CTC与边界强制对齐模型", "VoxFigura Model Weights (Research/Check Upstream)"),
-    "DPDFNet.onnx": ("denoise", "engine/model_bundle/ptb/resources/neural/dpdfnet2_48khz_hr.onnx", "DPDFNet2", "48 kHz 高解析擦音保护降噪模型", "MIT / Upstream DPDFNet2"),
+    "DPDFNet.onnx": ("denoise", "engine/model_bundle/ptb/resources/neural/dpdfnet2_48khz_hr.onnx", "DPDFNet2", "48 kHz 高解析擦音保护降噪模型", "Apache-2.0 / Upstream DPDFNet2"),
     "Vox2Spk-Lite.onnx": ("voice-clone", "engine/model_bundle/models/Vox2Spk-Lite/vox2spk_lite.onnx", "Vox2Spk-Lite", "512 维说话人声纹音色编码器", "VoxFigura Model Weights (Restricted / Opt-in Consent)"),
     "ipa-reference-evidence.vfpack": ("ipa-recordings", "assets/web-synthesis/ipa-reference-evidence.vfpack", "IPA Reference Evidence Pack", "国际音标实录与参考轨迹扩展包", "VoxFigura Author Recordings (Non-Commercial / Attribution)"),
 }
@@ -73,6 +73,41 @@ def read_vtl_license_bytes(upstream: Path) -> bytes:
         inner_bytes = zouter.read(VTL_INNER_ZIP)
     with zipfile.ZipFile(io.BytesIO(inner_bytes)) as zinner:
         return zinner.read("license.txt")
+
+
+_SPEAKER_META_CACHE: dict[tuple[Path, str], bytes] = {}
+
+
+def read_speaker_meta_bytes(upstream: Path, speaker: str) -> bytes:
+    """Read upstream VTL speaker metadata snapshot without mutating the read-only upstream repo."""
+    key = (upstream.resolve(), speaker)
+    cached = _SPEAKER_META_CACHE.get(key)
+    if cached is not None:
+        return cached
+    for candidate in (
+        upstream / "public" / "prewarm" / f"meta_{speaker}.json",
+        upstream / "dist-public" / "prewarm" / f"meta_{speaker}.json",
+        upstream / "dist-public-engine" / "prewarm" / f"meta_{speaker}.json",
+    ):
+        if candidate.is_file():
+            data = candidate.read_bytes()
+            _SPEAKER_META_CACHE[key] = data
+            return data
+    helper_code = (
+        "import json, sys; "
+        "from pathlib import Path; "
+        "up = Path(sys.argv[1]); spk = sys.argv[2]; "
+        "sys.path.insert(0, str(up / 'engine')); "
+        "sys.path.insert(0, str(up)); "
+        "from dense_channel import DenseEngineManager; "
+        "meta = DenseEngineManager().metadata(spk); "
+        "sys.stdout.buffer.write(json.dumps(meta, ensure_ascii=False).encode('utf-8'))"
+    )
+    data = subprocess.check_output(
+        [sys.executable, "-B", "-X", "utf8", "-c", helper_code, str(upstream), speaker],
+    )
+    _SPEAKER_META_CACHE[key] = data
+    return data
 
 
 def copy_deterministic_file(src: Path, dst: Path, compress_gz: bool = False) -> tuple[int, str]:
@@ -162,13 +197,20 @@ def collect_bundled_specs(upstream: Path) -> list[dict]:
     add("engine/vtl_native/native/JD2.speaker", "anatomy/JD2.speaker", "anatomy", "GPL-3.0-or-later (VTL 2.4)")
     add("engine/vtl_native/native/W02.speaker", "anatomy/W02.speaker", "anatomy", "GPL-3.0-or-later (VTL 2.4)")
     add("engine/vtl_native/native/M01.speaker", "anatomy/M01.speaker", "anatomy", "GPL-3.0-or-later (VTL 2.4)")
-    for meta_name in ("meta_JD2.json", "meta_W02.json"):
-        rel_meta = (
-            f"dist-public/prewarm/{meta_name}"
-            if (upstream / "dist-public" / "prewarm" / meta_name).is_file()
-            else f"dist-public-engine/prewarm/{meta_name}"
-        )
-        add(rel_meta, f"anatomy/{meta_name}", "anatomy", "GPL-3.0-or-later (VTL 2.4)")
+    for speaker in ("JD2", "W02"):
+        meta_name = f"meta_{speaker}.json"
+        meta_bytes = read_speaker_meta_bytes(upstream, speaker)
+        specs.append({
+            "id": f"anatomy/{meta_name}",
+            "category": "anatomy",
+            "tier": "bundled",
+            "upstream_rel": f"engine/dense_channel.py!metadata({speaker})",
+            "upstream_sha256": sha256_bytes(meta_bytes),
+            "upstream_bytes": len(meta_bytes),
+            "target_rel": f"anatomy/{meta_name}",
+            "compress_gz": False,
+            "license": "GPL-3.0-or-later (VTL 2.4)",
+        })
 
     # 5. Bundled micro-model SwiftF0 (135 KB)
     add("engine/model_bundle/ptb/resources/neural/swift-f0-0.3.0.onnx", "models/swift-f0.onnx", "micro-model", "MIT")
@@ -488,6 +530,9 @@ def sync_from(upstream: Path, regenerate: bool = True) -> None:
         dst = FONT_OUT if item["target_rel"] == "res:font/ptb_ipa_plus.ttf" else ASSETS_ROOT / item["target_rel"]
         if urel.endswith("!license.txt"):
             out_bytes, out_sha = write_deterministic_bytes(read_vtl_license_bytes(upstream), dst)
+        elif urel.startswith("engine/dense_channel.py!metadata(") and urel.endswith(")"):
+            speaker = urel[len("engine/dense_channel.py!metadata("):-1]
+            out_bytes, out_sha = write_deterministic_bytes(read_speaker_meta_bytes(upstream, speaker), dst)
         else:
             src = upstream / urel
             out_bytes, out_sha = copy_deterministic_file(src, dst, compress_gz=bool(item.get("compress_gz", False)))

@@ -55,8 +55,15 @@ object IpaPhonetics32 {
             "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ"
         ).toSet()
 
-    private val EXTRA_STRIP_CHARS: Set<Char> =
-        setOf('\u0300', '\u0301', '\u0302', '\u0304', '\u030b', '\u030c', '\u030f')
+    private val EXTRA_STRIP_CHARS: Set<Char> = setOf(
+        '\u0300', '\u0301', '\u0302', '\u0304', '\u030b', '\u030c', '\u030f',
+        '\u1dc4', '\u1dc5', '\u1dc6', '\u1dc7', '\u1dc8', '\u1dc9',
+    )
+
+    private val COMBINING_TONE_MARKS_RE = Regex("[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9]+")
+    private val SUPRASEGMENTAL_TONE_MARKS_RE = Regex(
+        "[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9\u02e5-\u02e9\ua712-\ua716\u2070\u00b9\u00b2\u00b3\u2074\u2075\ua71b\ua71c\u2197\u2198]+",
+    )
 
     private val PHONATION_DIACRITICS_NFD: Set<Char> =
         setOf('\u0324', '\u0330', '\u0325', '\u030a', '\u032c', '\u0348', 'ʱ', 'ʼ', 'ˀ')
@@ -484,6 +491,17 @@ object IpaPhonetics32 {
 
     fun nfc(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC)
 
+    fun stripIpaToneMarks(sym: String): String {
+        var s = sym.trim()
+        if (s.isEmpty()) return ""
+        val hasCedilla = s.contains('ç')
+        if (hasCedilla) s = s.replace("ç", "\uE000")
+        s = Normalizer.normalize(s, Normalizer.Form.NFD)
+        s = SUPRASEGMENTAL_TONE_MARKS_RE.replace(s, "")
+        if (hasCedilla) s = s.replace("\uE000", "ç")
+        return Normalizer.normalize(s, Normalizer.Form.NFC)
+    }
+
     fun canonicalizeIpaInput(sym: String): String {
         var s = sym.trim()
         if (s.isEmpty()) return ""
@@ -496,6 +514,7 @@ object IpaPhonetics32 {
         val hasCedilla = s.contains('ç')
         if (hasCedilla) s = s.replace("ç", "\uE000")
         s = Normalizer.normalize(s, Normalizer.Form.NFD)
+        s = SUPRASEGMENTAL_TONE_MARKS_RE.replace(s, "")
         if (hasCedilla) s = s.replace("\uE000", "ç")
         for ((k, v) in SPACING_DIACRITIC_EQUIV) {
             if (s.contains(k)) s = s.replace(k, v)
@@ -554,7 +573,9 @@ object IpaPhonetics32 {
             (p0.contains('\u033b') && p1.contains('\u033a'))
 
     fun canonicalizeIpaLookup(sym: String): String {
-        val s1 = canonicalizeAffricateIpa(sym.trim())
+        val cleaned = stripIpaToneMarks(sym)
+        if (cleaned.isEmpty()) return ""
+        val s1 = canonicalizeAffricateIpa(cleaned)
         val s2 = resolveVoicingCounterpart(s1)
         return canonicalizeAffricateIpa(s2)
     }
@@ -592,7 +613,13 @@ object IpaPhonetics32 {
                     '\u0351' -> append('\u031c')
                     '˚' -> append('\u0325')
                     'ˬ' -> append('\u032c')
-                    '˘', '\u0306', '͡', '͜', '͢', 'ː', 'ˑ', 'ˈ', 'ˌ' -> Unit
+                    '˘', '\u0306', '͡', '͜', '͢', 'ː', 'ˑ', 'ˈ', 'ˌ',
+                    '\u0300', '\u0301', '\u0302', '\u0304', '\u030b', '\u030c', '\u030f',
+                    in '\u1dc4'..'\u1dc9',
+                    in '\u02e5'..'\u02e9',
+                    in '\ua712'..'\ua716',
+                    '\u2070', '\u00b9', '\u00b2', '\u00b3', '\u2074', '\u2075',
+                    '\ua71b', '\ua71c', '\u2197', '\u2198' -> Unit
                     else -> append(ch)
                 }
             }

@@ -326,7 +326,7 @@
     document.querySelectorAll('[data-vf-drawer]:not([data-vf-drawer=""])').forEach(function (node) {
       node.setAttribute('data-vf-drawer', '');
     });
-    document.querySelectorAll('.vf-arr-subtabs .vf-landscape-only.active').forEach(function (btn) {
+    document.querySelectorAll('.vf-subtab-bar .vf-landscape-only:not([data-vf-tab-id]).active').forEach(function (btn) {
       btn.classList.remove('active');
     });
     syncDrawerScrim();
@@ -584,6 +584,9 @@
     var closeBtn = el('button', { type: 'button', className: 'vf-drawer-close-btn vf-subtab-btn ' + scopeCls }, '关闭');
     closeBtn.addEventListener('click', function () {
       targetRoot.setAttribute('data-vf-drawer', '');
+      targetRoot.querySelectorAll('.vf-subtab-bar .vf-landscape-only:not([data-vf-tab-id]).active').forEach(function (btn) {
+        btn.classList.remove('active');
+      });
       syncDrawerScrim();
     });
     if (pHead) {
@@ -1377,14 +1380,32 @@
         pdBar.appendChild(libBtn);
         pdShell.insertBefore(pdBar, pdShell.firstChild);
       }
+
+      // Dynamically align right-two subtab labels when DialectStudioView (sandhi + tone studio) is mounted
+      var hasDialectStudio = Boolean(pdShell.querySelector('.dia-tools, .pd-editor-tabs'));
+      var pdEditorTabBtn = pdShell.querySelector('.vf-pd-subtabs [data-vf-tab-id="editor"]');
+      var pdToolsTabBtn = pdShell.querySelector('.vf-pd-subtabs [data-vf-tab-id="tools"]');
+      setTextIfChanged(pdEditorTabBtn, hasDialectStudio ? '编辑·变调' : '详情·编辑');
+      setTextIfChanged(pdToolsTabBtn, hasDialectStudio ? '调型·工具' : '工具·引用');
+
+      // One-time initial collapse of verbose timing details on Phone so DialectStudioView surfaces above the fold
+      if (document.documentElement.classList.contains('vf-android-phone')) {
+        var timingAdv = pdShell.querySelector('.pd-tools .pd-timing-advanced');
+        if (timingAdv && timingAdv.dataset.vfInitCollapsed !== '1') {
+          timingAdv.dataset.vfInitCollapsed = '1';
+          timingAdv.removeAttribute('open');
+        }
+      }
+
       if (!pdShell.dataset.vfPdAutoNav) {
         pdShell.dataset.vfPdAutoNav = '1';
         pdShell.addEventListener('click', function (ev) {
           var t = ev.target;
           if (!t || !t.closest) return;
           var root = document.documentElement;
-          var isPortrait = root.classList.contains('vf-android-phone') && root.classList.contains('vf-orient-portrait');
-          var isLandscape = root.classList.contains('vf-android-phone') && root.classList.contains('vf-orient-landscape');
+          var isPhone = root.classList.contains('vf-android-phone');
+          var isPortrait = isPhone && root.classList.contains('vf-orient-portrait');
+          var isLandscape = isPhone && root.classList.contains('vf-orient-landscape');
           if (!isPortrait && !isLandscape) return;
 
           var srcBtn = t.closest('.pd-library .pd-source');
@@ -1393,7 +1414,7 @@
               setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
             } else if (isLandscape && pdShell.getAttribute('data-vf-drawer') === 'library') {
               pdShell.setAttribute('data-vf-drawer', '');
-              var dBtn = pdShell.querySelector('.vf-pd-subtabs .vf-landscape-only');
+              var dBtn = pdShell.querySelector('.vf-pd-subtabs .vf-landscape-only:not([data-vf-tab-id])');
               if (dBtn) dBtn.classList.remove('active');
               syncDrawerScrim();
             }
@@ -1408,6 +1429,83 @@
               setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
             }
             return;
+          }
+
+          // Clicking "+ 新增" in .pd-list header opens new-entry form inside .pd-editor
+          var listHeadBtn = t.closest('.pd-list > .p-head button');
+          if (listHeadBtn && !pdShell.querySelector('.pd-mcp-mode-bar')) {
+            if (isPortrait || (isLandscape && pdShell.getAttribute('data-vf-subtab') === 'tools')) {
+              setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
+            }
+            return;
+          }
+
+          // Clicking "打开已固定词典" in .pd-editor switches back to .pd-list on Portrait
+          var readingActBtn = t.closest('.pd-editor .pd-reading-actions button');
+          if (isPortrait && readingActBtn && (readingActBtn.textContent || '').indexOf('打开已固定词典') !== -1) {
+            setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
+            return;
+          }
+
+          // Actions inside .pd-tools .pd-tool-actions
+          var toolActBtn = t.closest('.pd-tools .pd-tool-actions button');
+          if (toolActBtn) {
+            var actTxt = (toolActBtn.textContent || '').trim();
+            if (isPortrait && actTxt.indexOf('使用音典原表升级') !== -1) {
+              setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
+              return;
+            }
+            if (actTxt.indexOf('重命名') !== -1 || actTxt.indexOf('删除词典') !== -1) {
+              window.requestAnimationFrame(function () {
+                window.requestAnimationFrame(function () {
+                  var inlineForm = pdShell.querySelector('.pd-tools-body form.pd-form, .pd-tools-body section.pd-delete-confirm');
+                  if (inlineForm && inlineForm.scrollIntoView) {
+                    inlineForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
+                });
+              });
+              return;
+            }
+          }
+
+          // Clicking "代入沙盒" or "运行沙盒校验" scrolls the sandbox/trace bar into view and highlights it
+          var sandhiBtn = t.closest('.dia-rule-head-acts button:not(.icon-only), .dia-rule-toolbar button');
+          if (sandhiBtn) {
+            var sTxt = (sandhiBtn.textContent || '').trim();
+            if (sTxt.indexOf('代入沙盒') !== -1 || sTxt.indexOf('运行沙盒校验') !== -1) {
+              window.requestAnimationFrame(function () {
+                window.requestAnimationFrame(function () {
+                  var target = pdShell.querySelector('.dia-sandhi-panel .dia-trace-bar')
+                    || pdShell.querySelector('.dia-sandhi-panel .sandbox-box');
+                  if (target) {
+                    if (target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    target.classList.remove('vf-sandbox-flash');
+                    void target.offsetWidth;
+                    target.classList.add('vf-sandbox-flash');
+                    window.setTimeout(function () { target.classList.remove('vf-sandbox-flash'); }, 750);
+                  }
+                });
+              });
+              return;
+            }
+          }
+
+          // Clicking quick template insert ("+ 词项特例" etc.) or "新增规则" scrolls the newly appended card into view
+          var addRuleBtn = t.closest('.dia-syntax-body .dia-head-ctrls button, .dia-rule-toolbar button');
+          if (addRuleBtn) {
+            var addTxt = (addRuleBtn.textContent || '').trim();
+            if (addTxt.indexOf('新增规则') !== -1 || addTxt.indexOf('+ ') === 0) {
+              window.requestAnimationFrame(function () {
+                window.requestAnimationFrame(function () {
+                  var cards = pdShell.querySelectorAll('.dia-sandhi-panel .dia-rule');
+                  var lastCard = cards.length ? cards[cards.length - 1] : null;
+                  if (lastCard && lastCard.scrollIntoView) {
+                    lastCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }
+                });
+              });
+              return;
+            }
           }
 
           // Clicking unpin (`已固定`) in portrait list may open confirmation inside .pd-editor/.pd-tools
@@ -2714,6 +2812,16 @@
       return 'handled';
     }
     // 4. Modals, StyleLab & Tour overlay
+    var tourConfirm = document.querySelector('.vc-tour-confirm-mask');
+    if (tourConfirm) {
+      var tcCancel = tourConfirm.querySelector('button[aria-label="取消"], button[title="取消"], button[aria-label*="关闭"]');
+      if (tcCancel) {
+        tcCancel.click();
+      } else {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      }
+      return 'handled';
+    }
     var modalMask = document.querySelector('dialog[open], .export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, .vc-tour-root, .kf-popover, .pd-import-modal, .ap-modal-card, .midi-modal-card, .batch-fill-card, .missing-ipa-modal-card, .rm-reconstruct-dialog, .style-lab-float');
     if (modalMask) {
       var mClose = modalMask.querySelector('button[aria-label*="关闭"], button[title*="关闭"], .vc-tour-icon-close');
@@ -2916,10 +3024,87 @@
     enhanceWorkbenchSubtabs();
   }
 
+  function installDialectTourAndModalBridge() {
+    if (window.__VF_DIALECT_TOUR_BRIDGE__) return;
+    window.__VF_DIALECT_TOUR_BRIDGE__ = true;
+
+    function setLandscapeLibraryDrawer(pdShell, open) {
+      if (!pdShell) return;
+      pdShell.setAttribute('data-vf-drawer', open ? 'library' : '');
+      var dBtn = pdShell.querySelector('.vf-pd-subtabs .vf-landscape-only:not([data-vf-tab-id])');
+      if (dBtn) dBtn.classList.toggle('active', Boolean(open));
+      syncDrawerScrim();
+    }
+
+    // Sync Phone subtabs / landscape drawer before PronunciationDictionaryView scrolls tour target into view
+    window.addEventListener('vocalcut:tour-action', function (ev) {
+      var detail = ev && ev.detail;
+      if (!detail || detail.pageId !== 'dialect') return;
+      var root = document.documentElement;
+      if (!root.classList.contains('vf-android-phone')) return;
+      var pdShell = document.querySelector('.pd-shell');
+      if (!pdShell) return;
+
+      var isPortrait = root.classList.contains('vf-orient-portrait');
+      var isLandscape = root.classList.contains('vf-orient-landscape');
+      var actionId = detail.actionId || '';
+      var stepId = detail.stepId || '';
+
+      if (actionId === 'dialect-tour-show-default' || actionId === 'dialect-tour-show-mcpdict') {
+        if (isPortrait) setSubtab(pdShell, 'data-vf-subtab', 'library', '.vf-pd-subtabs');
+        else if (isLandscape) setLandscapeLibraryDrawer(pdShell, true);
+      } else if (actionId === 'dialect-tour-show-entry') {
+        if (stepId === 'dialect-list') {
+          if (isPortrait) setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
+          else if (isLandscape) setLandscapeLibraryDrawer(pdShell, false);
+        } else {
+          if (isPortrait) setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
+          else if (isLandscape) {
+            setLandscapeLibraryDrawer(pdShell, false);
+            setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
+          }
+        }
+      } else if (actionId === 'dialect-tour-show-tools' || actionId === 'dialect-tour-open-yue-tone') {
+        if (isPortrait) setSubtab(pdShell, 'data-vf-subtab', 'tools', '.vf-pd-subtabs');
+        else if (isLandscape) {
+          setLandscapeLibraryDrawer(pdShell, false);
+          setSubtab(pdShell, 'data-vf-subtab', 'tools', '.vf-pd-subtabs');
+        }
+      } else if (actionId === 'dialect-tour-open-yue-sandhi') {
+        if (isPortrait) setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
+        else if (isLandscape) {
+          setLandscapeLibraryDrawer(pdShell, false);
+          setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
+        }
+      } else if (actionId === 'dialect-open-mcpdict') {
+        if (isPortrait) setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
+        else if (isLandscape) {
+          setLandscapeLibraryDrawer(pdShell, false);
+          setSubtab(pdShell, 'data-vf-subtab', 'editor', '.vf-pd-subtabs');
+        }
+      }
+
+      window.setTimeout(function () {
+        window.dispatchEvent(new Event('resize'));
+      }, 120);
+    });
+
+    // Teleported .pd-import-modal "前往汉字音典面板" lives outside .pd-shell: switch Portrait to list
+    document.addEventListener('click', function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('.pd-import-modal button') : null;
+      if (!btn || (btn.textContent || '').indexOf('前往汉字音典面板') === -1) return;
+      var root = document.documentElement;
+      if (!root.classList.contains('vf-android-phone') || !root.classList.contains('vf-orient-portrait')) return;
+      var pdShell = document.querySelector('.pd-shell');
+      if (pdShell) setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
+    });
+  }
+
   function startOverlayObserver() {
     syncFromNativeOrWindow();
     scheduleSync();
     installTouchBridges();
+    installDialectTourAndModalBridge();
     if (!window.__VF_UPDATE_BTN_HOOKED__) {
       window.__VF_UPDATE_BTN_HOOKED__ = true;
       document.addEventListener('click', function (ev) {

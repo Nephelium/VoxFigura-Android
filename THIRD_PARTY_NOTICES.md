@@ -23,7 +23,7 @@
 ## 3. Bundled Micro-Models & On-Demand AI Extensions
 
 - **SwiftF0 (`swift-f0.onnx`, bundled)** — `MIT`
-- **DPDFNet2 (`dpdfnet2_48khz_hr.onnx`, on-demand / `offlineFull`)** — `MIT`
+- **DPDFNet2 (`dpdfnet2_48khz_hr.onnx`, on-demand / `offlineFull`)** — `Apache-2.0`
 - **VoxFigura Core 2.2 Neural Models** (`Text2Prosody-Lite`, `IPA2Tract-Lite`, `Tract2Area-Proxy`, `Tract2Vox-Lite`, `Vox2Tract-Lite`, `Vox2Align-Lite v2`, `Vox2Spk-Lite`) — `GPL-3.0-or-later` / Upstream VoxFigura model release terms.
 - **IPA Reference Evidence Pack (`ipa-reference-evidence.vfpack`)** — Author reference recordings & trajectories (attribution required).
 
@@ -33,9 +33,10 @@ Phonetic lexicons and dialect tables live as independent aggregated `.tsv.vfgz` 
 
 - **Carnegie Mellon Pronouncing Dictionary (`cmudict.dict.vfgz`)** — `BSD-2-Clause`
 - **Chengdu ShuPin (`sinitic-dialects-v1/cmn-cd.tsv.vfgz`, `Papnas/shupin`)** — `GPL-3.0` (sole version without `or later`, preserved verbatim as separate data aggregation)
-- **PKU Zihui (`beida-zihui`), Liu-19, PBOC, Rime Cantonese, Korean MFA, Sagart-Baxter / Schuessler OC** — `CC BY 4.0`
-- **Chhoetaigi iTaigi, NK2028** — `CC0 1.0`
-- **Sinitic Dialects Aggregated Tables** — `CC-BY-SA-4.0` (`sinitic-dialects-attribution.txt`)
+- **Beida 18-Dialect CLDF (`sinitic-dialects-v1/beida-18.tsv.vfgz`, `lexibank/beidasinitic` @ `6bb8f57`, derived from Peking University 1964 《汉语方言词汇》)** — `CC BY 4.0` (`licenses/beidasinitic-cc-by-4.0.txt`, catalog-only comparative table)
+- **PBOC, Rime Cantonese, Korean MFA, Sagart-Baxter / Schuessler OC** — `CC BY 4.0`
+- **Chhoetaigi iTaigi (`sinitic-dialects-v1/nan-tw-itaigi.tsv.vfgz`), NK2028** — `CC0 1.0`
+- **Sinitic Dialects Aggregated Tables (`nan-tw-taihoa.tsv.vfgz`, `hak-mh.tsv.vfgz`, `wuu-sh.tsv.vfgz`)** — `CC-BY-SA-4.0` (`licenses/sinitic-dialects-attribution.txt`, GPLv3 §5 Mere Aggregation)
 - **OpenCC Data, WikiPron, Shuowen** — `Apache-2.0`
 - **NAIST Japanese Dictionary** — `NAIST-2003`
 - **Unicode Character Database Excerpts** — `Unicode-3.0`

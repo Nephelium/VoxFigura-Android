@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-14T23:00:00+08:00",
+  "updated_at": "2026-12-16T00:40:00+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.2",
-      "version_code": 11200,
-      "released_at": "2026-12-14",
-      "title": "VoxFigura Android v1.1.2",
-      "notes_markdown": "- 屏蔽桌面网页版更新弹窗误报并统一收口至 Android 原生双源自动更新面板，支持官方服务器直下与 SHA-256 校验安装；隐藏时间轴「放大发声态」按钮",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.2-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.2",
+      "version": "1.1.3",
+      "version_code": 11300,
+      "released_at": "2026-12-16",
+      "title": "VoxFigura Android v1.1.3",
+      "notes_markdown": "- 同步上游 VoxFigura v1.1.1：置顶自建方言调型示例与四栏联动指引，升级连读变调规则写法速查表、逐条脚本解析校验与真实粤语变调示例，重构手机竖横屏与平板词典交互与 7 步交互导览联动\n- 升级端侧汉字音典清洗管线至 v3（支持学术展示音标 displayIpa、上古音与广韵入声 -q 保留、单上标元音提升与未定义调类保护），恢复内置北大《汉语方言词汇》十八方言对比分片\n- 修复端侧组合声调附加符（U+1DC4–U+1DC9）及超音段调号导致音素查询退化为央元音的问题，同步剪辑台朗读声形海报升级",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.3",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 226526613
+      "size_bytes": 226800743
     },
     "lite": {
-      "version": "1.1.2",
-      "version_code": 11200,
-      "released_at": "2026-12-14",
-      "title": "VoxFigura Android Lite v1.1.2",
-      "notes_markdown": "- 屏蔽桌面网页版更新弹窗误报并统一收口至 Android 原生双源自动更新面板，支持官方服务器直下与 SHA-256 校验安装；隐藏时间轴「放大发声态」按钮",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.2-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.2",
+      "version": "1.1.3",
+      "version_code": 11300,
+      "released_at": "2026-12-16",
+      "title": "VoxFigura Android Lite v1.1.3",
+      "notes_markdown": "- 同步上游 VoxFigura v1.1.1：置顶自建方言调型示例与四栏联动指引，升级连读变调规则写法速查表、逐条脚本解析校验与真实粤语变调示例，重构手机竖横屏与平板词典交互与 7 步交互导览联动\n- 升级端侧汉字音典清洗管线至 v3（支持学术展示音标 displayIpa、上古音与广韵入声 -q 保留、单上标元音提升与未定义调类保护），恢复内置北大《汉语方言词汇》十八方言对比分片\n- 修复端侧组合声调附加符（U+1DC4–U+1DC9）及超音段调号导致音素查询退化为央元音的问题，同步剪辑台朗读声形海报升级",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.3",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 71134422
+      "size_bytes": 71408608
     }
   }
 }

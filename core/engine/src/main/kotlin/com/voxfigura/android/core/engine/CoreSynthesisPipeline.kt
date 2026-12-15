@@ -615,7 +615,7 @@ class CoreSynthesisPipeline(
             val b = span.endFrame.coerceIn(a, size)
             val role = span.phase
             val silent = role == "silence" || span.ipa == "sil"
-            val canonSpanIpa = if (silent) "sil" else IpaPhonetics32.canonicalizeAffricateIpa(span.ipa)
+            val canonSpanIpa = if (silent) "sil" else IpaPhonetics32.canonicalizeAffricateIpa(IpaPhonetics32.stripIpaToneMarks(span.ipa))
             val nfdSpanIpa = if (silent) "sil" else IpaPhonetics32.nfd(canonSpanIpa)
             val spanIgnored = if (silent) emptySet() else IpaPhonetics32.computeIgnoredDiacritics(nfdSpanIpa)
             if (autoCollectTrills && !silent && role !in setOf("closure", "aspiration")) {

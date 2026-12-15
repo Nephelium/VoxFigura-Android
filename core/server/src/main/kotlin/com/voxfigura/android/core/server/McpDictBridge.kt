@@ -2244,6 +2244,9 @@ class McpDictBridge(
                                 add(
                                     buildJsonObject {
                                         put("ipa", JsonPrimitive(rd.ipa))
+                                        if (rd.displayIpa.isNotEmpty()) {
+                                            put("displayIpa", JsonPrimitive(rd.displayIpa))
+                                        }
                                         put("raw", JsonPrimitive(rd.raw))
                                         put("toneClass", JsonPrimitive(rd.toneClass))
                                         put("toneName", JsonPrimitive(rd.toneName))

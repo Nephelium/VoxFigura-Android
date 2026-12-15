@@ -179,4 +179,34 @@ class IpaPhonetics32Test {
         assertTrue('\u0348' in ignFortisVoiced && '\u032c' in ignFortisVoiced)
         assertTrue('ʰ' !in ignFortisVoiced && 'ʱ' !in ignFortisVoiced)
     }
+
+    @Test
+    fun combiningAndSuprasegmentalToneMarksDoNotDegradeIpaLookupOrFeatures() {
+        val toneMarks = listOf(
+            "\u0300", "\u0301", "\u0302", "\u0304", "\u030b", "\u030c", "\u030f",
+            "\u1dc4", "\u1dc5", "\u1dc6", "\u1dc7", "\u1dc8", "\u1dc9",
+            "˥", "˦", "˧", "˨", "˩", "꜒", "꜓", "꜔", "꜕", "꜖",
+            "⁰", "¹", "²", "³", "⁴", "⁵", "ꜛ", "ꜜ", "↗", "↘",
+        )
+        for (base in listOf("a", "i", "u", "ã", "ç")) {
+            val (baseFeat, baseOk) = IpaPhonetics32.ipaToPhonFeatures32Checked(base)
+            assertTrue("Expected $base to match", baseOk)
+            val baseCanonLookup = IpaPhonetics32.canonicalizeIpaLookup(base)
+            val baseCleanKey = IpaPhonetics32.cleanM33LookupKey(base)
+            for (tm in toneMarks) {
+                val marked = base + tm
+                assertEquals("stripIpaToneMarks failed for '$marked'", IpaPhonetics32.nfc(base), IpaPhonetics32.stripIpaToneMarks(marked))
+                assertEquals("canonicalizeIpaLookup failed for '$marked'", baseCanonLookup, IpaPhonetics32.canonicalizeIpaLookup(marked))
+                assertEquals("cleanM33LookupKey failed for '$marked'", baseCleanKey, IpaPhonetics32.cleanM33LookupKey(marked))
+                val (markedFeat, markedOk) = IpaPhonetics32.ipaToPhonFeatures32Checked(marked)
+                assertTrue("Expected '$marked' to match without schwa fallback", markedOk)
+                for (k in baseFeat.indices) {
+                    assertEquals("Feature[$k] mismatch for '$marked' vs '$base'", baseFeat[k], markedFeat[k], 1e-6f)
+                }
+            }
+        }
+        assertEquals("ç", IpaPhonetics32.canonicalizeIpaLookup("ç\u0301"))
+        assertEquals("ç", IpaPhonetics32.canonicalizeIpaLookup("ç\u1dc8"))
+        assertEquals("a", IpaPhonetics32.cleanM33LookupKey("a\u1dc4"))
+    }
 }

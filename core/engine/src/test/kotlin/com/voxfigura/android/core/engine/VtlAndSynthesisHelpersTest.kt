@@ -382,6 +382,28 @@ class VtlAndSynthesisHelpersTest {
             val diffOpen = (0 until 17).maxOf { kotlin.math.abs(clsDerived[it] - openPose[it]) }
             assertTrue("Expected $sym closure to differ from open pose, max diff=$diffOpen", diffOpen > 0.15f)
         }
+
+        // Upstream 7726d5a parity: combining/suprasegmental tone marks must match base vowel pose, never schwa
+        val poseA = CanonicalM33PoseBank.lookupPoseNormSync(bank, "a")
+        val poseI = CanonicalM33PoseBank.lookupPoseNormSync(bank, "i")
+        val poseSchwa = CanonicalM33PoseBank.lookupPoseNormSync(bank, "ə")
+        for ((marked, basePose, label) in listOf(
+            Triple("a\u1dc4", poseA, "a+U+1DC4"),
+            Triple("a\u0301", poseA, "a+U+0301"),
+            Triple("a˥", poseA, "a+˥"),
+            Triple("i\u1dc8", poseI, "i+U+1DC8"),
+            Triple("i˧˥", poseI, "i+˧˥"),
+        )) {
+            val cleanKey = com.voxfigura.android.core.domain.IpaPhonetics32.cleanM33LookupKey(
+                com.voxfigura.android.core.domain.IpaPhonetics32.canonicalizeIpaLookup(marked),
+            )
+            assertTrue("Expected canonical key '$cleanKey' for $label in bank.posesNorm", cleanKey in bank.posesNorm)
+            val got = CanonicalM33PoseBank.lookupPoseNormSync(bank, marked)
+            val maxDiffBase = (0 until 17).maxOf { kotlin.math.abs(got[it] - basePose[it]) }
+            val maxDiffSchwa = (0 until 17).maxOf { kotlin.math.abs(got[it] - poseSchwa[it]) }
+            assertTrue("Expected $label to match base pose (maxDiffBase=$maxDiffBase)", maxDiffBase < 1e-4f)
+            assertTrue("Expected $label not to collapse to schwa (maxDiffSchwa=$maxDiffSchwa)", maxDiffSchwa > 0.1f)
+        }
     }
 
     @Test

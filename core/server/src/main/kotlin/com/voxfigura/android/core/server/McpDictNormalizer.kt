@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.text.Normalizer
 
-internal const val MCPDICT_CLEANER_VERSION = 2
+internal const val MCPDICT_CLEANER_VERSION = 3
 internal const val APK_DB_MEMBER = "assets/databases/mcpdict.db"
 internal const val MAX_APK_DB_UNCOMPRESSED_BYTES = 1_500_000_000L
 
@@ -32,6 +32,7 @@ internal data class McpDuplicateRule(
 
 internal data class McpDictReading(
     val ipa: String,
+    val displayIpa: String = "",
     val raw: String,
     val toneClass: String,
     val toneName: String,
@@ -102,6 +103,20 @@ internal object McpDictNormalizer {
         '\u02b8' to 'ᶣ',
     )
 
+    private val SUPER_GLIDE_POST_VOWEL_MAP: Map<Char, String> = mapOf(
+        '\u1d58' to "u\u032f",
+        '\u2071' to "i\u032f",
+        '\u02b8' to "y\u032f",
+    )
+
+    private val SOLE_SUPER_VOWEL_MAP: List<Pair<String, String>> = listOf(
+        "\u1d43" to "a",
+        "\u1d49" to "e",
+        "\u1d52" to "o",
+        "\u1d4b" to "\u025b",
+        "\u1d53" to "\u0254",
+    )
+
     private val MC_YINYANG_NAME_TONES: List<Pair<String, String>> = listOf(
         "陰平" to "44", "阴平" to "44",
         "陽平" to "22", "阳平" to "22",
@@ -117,12 +132,47 @@ internal object McpDictNormalizer {
         "平" to "33", "上" to "35", "去" to "51", "入" to "3",
     )
 
-    private fun applySuperGlideMap(s: String): String {
-        var out = s
+    private fun normalizeHomoglyphs(text: String): String = text
+        .replace('g', 'ɡ')
+        .replace('\u01dd', '\u0259')
+        .replace('\u0242', '\u0294')
+        .replace('\u015f', '\u0282')
+        .replace('\u0142', '\u026c')
+        .replace("\u01f3", "dz")
+
+    private fun applySuperGlides(body: String): String {
+        var out = POST_VOWEL_SUPER_GLIDE_RE.replace(body) { match ->
+            val supChar = match.groupValues[2][0]
+            match.groupValues[1] + (SUPER_GLIDE_POST_VOWEL_MAP[supChar] ?: match.groupValues[2])
+        }
         for ((sup, glide) in SUPER_GLIDE_MAP) {
             if (sup in out) out = out.replace(sup, glide)
         }
         return out
+    }
+
+    private fun applyVowelNasalSuper(body: String): String {
+        if ('\u207f' !in body) return body
+        val nfd = Normalizer.normalize(body, Normalizer.Form.NFD)
+        val replaced = VOWEL_SUPER_NASAL_RE.replace(nfd) { match ->
+            val seg = match.groupValues[1]
+            if ('\u0303' in seg) seg else seg + "\u0303"
+        }
+        return if (replaced == nfd) body else Normalizer.normalize(replaced, Normalizer.Form.NFC)
+    }
+
+    private fun stripOrPromoteUnregisteredSupers(body: String): String {
+        if (!UNREGISTERED_SUPER_RE.containsMatchIn(body)) return body
+        var out = body
+        if (!HAS_ORDINARY_VOWEL_RE.containsMatchIn(out)) {
+            for ((supV, fullV) in SOLE_SUPER_VOWEL_MAP) {
+                if (supV in out) {
+                    out = out.replaceFirst(supV, fullV)
+                    break
+                }
+            }
+        }
+        return UNREGISTERED_SUPER_RE.replace(out, "")
     }
 
     fun fillHistoricalEmptyTones(
@@ -320,9 +370,15 @@ internal object McpDictNormalizer {
     private val IPA_EXCLUSIVE_RE = Regex("[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]")
     private val HAN_RE = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\x{20000}-\\x{3347F}]")
     private val NON_IPA_SCRIPT_RE = Regex("[\\u3040-\\u30FF\\u3100-\\u312F\\uAC00-\\uD7AF\\u1100-\\u11FF\\u0102\\u0103\\u0110\\u0111\\u01A0\\u01A1\\u01AF\\u01B0\\u1EA0-\\u1EF9]")
-    private val UNREGISTERED_SUPER_RE = Regex("[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵃᵉᵒᵋᵓ]")
+    private val UNREGISTERED_SUPER_RE = Regex("[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵑᵐᵇᵊⱼᶶᵃᵉᵒᵋᵓ]")
+    private const val VOWEL_CHAR_CLASS = "aeiouɑɔəɛɪʊɯʌæøœyɿʅʮʯɨʉɜɞɐɒɘɵɶɤᴀᴇɚɝ"
+    private val HAS_ORDINARY_VOWEL_RE = Regex("[$VOWEL_CHAR_CLASS]")
+    private val POST_VOWEL_SUPER_GLIDE_RE = Regex("([$VOWEL_CHAR_CLASS][\\u0300-\\u036fːˑ]*)([\\u1d58\\u2071\\u02b8])")
+    private val VOWEL_SUPER_NASAL_RE = Regex("([$VOWEL_CHAR_CLASS][\\u0300-\\u036fːˑ]*)\\u207f")
+    private val UNMAPPED_TONE_CLASS_RE = Regex("[1-9][a-z]?")
+    private val BAISHA_UNCERTAIN_PAREN_RE = Regex("\\([^)]*\\)")
     private val MURMUR_STOP_RE = Regex("([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ]|d͡?[zʑʐʒ]|t͡?[sɕʂʃ])ɦ")
-    private val STOP_FINAL_RE = Regex("([ptk])(?=$|[˩˨˧˦˥⁰]+$)")
+    private val STOP_FINAL_RE = Regex("([ptkq])(?=$|[˩˨˧˦˥⁰]+$)")
     private val OUTER_PAREN_RE = Regex("(\\{[^}]*\\}|\\([^)]*\\)|（[^）]*）|\\[[^\\]]*\\]|〚[^〛]*〛)")
     private val PURE_CHAO_PAREN_RE = Regex("^[(\\（]([1-5˩˨˧˦˥⁰\\-~/]+)[)\\）]$")
     private val TONE_CHARS_TAIL_RE = Regex("([˩˨˧˦˥⁰]+)$")
@@ -381,12 +437,14 @@ internal object McpDictNormalizer {
     }
 
     fun digitsToChao(rawVal: String): Pair<String, Boolean> {
+        val trimmed = rawVal.trim()
+        if (trimmed == "0") return "⁰" to false
         var clamped = false
-        val out = StringBuilder(rawVal.length)
-        for (ch in rawVal) {
+        val out = StringBuilder(trimmed.length)
+        for (ch in trimmed) {
             when {
                 ch in CHAO_MAP -> out.append(CHAO_MAP.getValue(ch))
-                ch == '0' -> out.append('⁰')
+                ch == '0' -> out.append('˩')
                 ch == '6' -> {
                     out.append('˥')
                     clamped = true
@@ -562,7 +620,10 @@ internal object McpDictNormalizer {
                         toneBars = bars
                         if (clamped6) notes.add("原调值:$tVal")
                     }
-                } else if (DIRECT_CHAO_DIGITS_RE.matches(candKey)) {
+                } else if (
+                    (tones.isEmpty() && DIRECT_CHAO_DIGITS_RE.matches(candKey)) ||
+                    (tones.isNotEmpty() && PROBE_DIRECT_CHAO_RE.matches(candKey))
+                ) {
                     body = body.substring(0, body.length - candKey.length)
                     if (candKey == "0") {
                         toneBars = "⁰"
@@ -571,6 +632,10 @@ internal object McpDictNormalizer {
                         toneBars = bars
                         if (clamped6) notes.add("原调值:$candKey")
                     }
+                } else if (tones.isNotEmpty() && UNMAPPED_TONE_CLASS_RE.matches(candKey)) {
+                    body = body.substring(0, body.length - candKey.length)
+                    toneClass = candKey
+                    notes.add("未定义调类:$candKey")
                 }
             } else {
                 val mExistingTone = TONE_CHARS_TAIL_RE.find(body)
@@ -584,9 +649,13 @@ internal object McpDictNormalizer {
                 notes.add("变调:($sandhiSuffix)")
             }
 
+            // Faithful scholarly display IPA before acoustic synthesis adaptations
+            var displayBody = normalizeHomoglyphs(body).replace('ʻ', 'ʰ')
+            displayBody = ASPIRATED_QUOTE_RE.replace(displayBody) { "${it.groupValues[1]}ʰ" }
+            val displayIpa = Normalizer.normalize(displayBody + toneBars, Normalizer.Form.NFC).trim()
+
             // Step 5: Sinological symbol normalization
-            body = body.replace('g', 'ɡ').replace('ʻ', 'ʰ')
-            body = ASPIRATED_QUOTE_RE.replace(body) { "${it.groupValues[1]}ʰ" }
+            body = displayBody
             body = Z_APICAL_RE.replace(body, "ɿ")
             body = ZH_APICAL_RE.replace(body, "ʅ")
             body = SYLLABIC_MARK_RE.replace(body) { "${it.groupValues[1]}\u0329" }
@@ -601,11 +670,18 @@ internal object McpDictNormalizer {
                 body = MURMUR_STOP_RE.replace(body) { "${it.groupValues[1]}ʱ" }
             }
 
-            // Map superscript glide vowels (ᵘ→ʷ, ⁱ→ʲ, ʸ→ᶣ) before stripping other transition letters
-            val glideApplied = applySuperGlideMap(body)
+            // Map superscript glide vowels (post-vocalic -> diphthong glide, post-consonantal -> secondary articulation)
+            val glideApplied = applySuperGlides(body)
             if (glideApplied != body) {
                 notes.add("原式:$rawTok")
                 body = glideApplied
+            }
+
+            // Map vowel superscript nasal `Vⁿ` -> `Ṽ`
+            val nasalApplied = applyVowelNasalSuper(body)
+            if (nasalApplied != body) {
+                notes.add("原式:$rawTok")
+                body = nasalApplied
             }
 
             if ('·' in body || '・' in body) {
@@ -613,10 +689,10 @@ internal object McpDictNormalizer {
                 body = body.replace("·", "").replace("・", "")
             }
 
-            // Step 8: Strip unregistered superscript fricativization letters
+            // Step 8: Strip unregistered superscript fricativization letters (promoting sole superscript vowel first)
             if (UNREGISTERED_SUPER_RE.containsMatchIn(body)) {
                 notes.add("原式:$rawTok")
-                body = UNREGISTERED_SUPER_RE.replace(body, "")
+                body = stripOrPromoteUnregisteredSupers(body)
             }
 
             // Step 9: Unicode NFC + validity gate
@@ -633,6 +709,7 @@ internal object McpDictNormalizer {
                     priority = VARIANT_PRIORITY[variantCode] ?: 9,
                     reading = McpDictReading(
                         ipa = ipa,
+                        displayIpa = displayIpa,
                         raw = rawTok,
                         toneClass = toneClass,
                         toneName = toneName,
@@ -674,6 +751,7 @@ internal object McpDictNormalizer {
             var toneBar = GY_FOUR_TONE_CHAO[toneChar].orEmpty()
 
             var body = slotRaw.replace("*", "")
+            val displayIpa = Normalizer.normalize(normalizeHomoglyphs(body).replace('ʻ', 'ʰ'), Normalizer.Form.NFC).trim()
             val mChao = TONE_CHARS_TAIL_RE.find(body)
             if (mChao != null) {
                 val tail = mChao.groupValues[1]
@@ -690,8 +768,6 @@ internal object McpDictNormalizer {
                     body = body.substring(0, body.length - 1)
                 } else if (toneChar == "去" && (body.endsWith("h") || (body.endsWith("d") && slot in setOf(14, 15, 16, 17)))) {
                     body = body.substring(0, body.length - 1)
-                } else if (toneChar == "入" && body.endsWith("q")) {
-                    body = body.substring(0, body.length - 1) + "ʔ"
                 } else if (toneBar.isEmpty() && (body.endsWith("q") || body.endsWith("h")) && slot in setOf(14, 15, 16, 17)) {
                     if (body.endsWith("q")) {
                         toneBar = "˧˥"
@@ -703,13 +779,14 @@ internal object McpDictNormalizer {
                 }
             }
 
-            body = body.replace('g', 'ɡ').replace('ʻ', 'ʰ').replace('\'', 'ʰ').replace('ʼ', 'ʰ')
-            body = applySuperGlideMap(body)
+            body = normalizeHomoglyphs(body).replace('ʻ', 'ʰ').replace('\'', 'ʰ')
+            body = applySuperGlides(body)
+            body = applyVowelNasalSuper(body)
             body = Z_APICAL_RE.replace(body, "ɿ")
             body = ZH_APICAL_RE.replace(body, "ʅ")
             body = SYLLABIC_MARK_RE.replace(body) { "${it.groupValues[1]}\u0329" }
             body = MURMUR_STOP_RE.replace(body) { "${it.groupValues[1]}ʱ" }
-            body = UNREGISTERED_SUPER_RE.replace(body, "")
+            body = stripOrPromoteUnregisteredSupers(body)
             body = STOP_FINAL_RE.replace(body) { "${it.groupValues[1]}̚" }
             body = body.replace("ʔ̚", "ʔ").replace("ʔʰ", "ʔ")
 
@@ -727,6 +804,7 @@ internal object McpDictNormalizer {
             out.add(
                 McpDictReading(
                     ipa = ipa,
+                    displayIpa = displayIpa,
                     raw = slotRaw,
                     toneClass = toneChar,
                     toneName = if (toneChar.isNotEmpty()) "${toneChar}聲" else "",
@@ -828,14 +906,23 @@ internal object McpDictNormalizer {
                 val seg = m.value
                 if (seg.startsWith("[")) {
                     seg
+                } else if (ocKind == "baisha" && seg.startsWith("(") && !HAN_RE.containsMatchIn(seg)) {
+                    seg
                 } else {
                     val inner = seg.substring(1, seg.length - 1).trim()
                     if (inner.isNotEmpty()) notes.add(inner)
                     ""
                 }
             }
+            var dispRaw = body.replace("*", "").replace("~", "").trim()
+            if (ocKind == "baisha") {
+                dispRaw = dispRaw.replace('G', 'ɢ').replace('ˁ', 'ˤ').replace('@', 'ə')
+            }
+            val displayIpa = Normalizer.normalize(normalizeHomoglyphs(dispRaw), Normalizer.Form.NFC).trim()
+
             body = body.replace("*", "").replace("~", "").replace("·", "").replace("・", "")
             if (ocKind == "baisha") {
+                body = BAISHA_UNCERTAIN_PAREN_RE.replace(body, "")
                 body = body.replace("[", "").replace("]", "").replace("<", "").replace(">", "")
                 body = body.replace('G', 'ɢ').replace('ˁ', 'ˤ').replace('@', 'ə')
                 body = OC_PREINITIAL_C_RE.replace(body, "")
@@ -844,6 +931,7 @@ internal object McpDictNormalizer {
                 body = OC_BAISHA_ASPIRATE_H_RE.replace(body) { "${it.groupValues[1]}ʰ" }
                 body = body.replace("ng", "ŋ")
             } else {
+                body = OC_PREINITIAL_C_RE.replace(body, "")
                 body = body.replace("[", "").replace("]", "").replace("<", "").replace(">", "")
                     .replace("-", "").replace(".", "")
                 body = OC_ASPIRATE_H_RE.replace(body) { "${it.groupValues[1]}ʰ" }
@@ -852,11 +940,11 @@ internal object McpDictNormalizer {
                 body = OC_UVULAR_STOP_CODA_RE.replace(body, "ʔ")
             }
             body = replaceSuperscriptDigits(body)
-            body = body.replace('g', 'ɡ').replace('ʻ', 'ʰ').replace('\'', 'ʰ').replace('ʼ', 'ʰ').replace("ẘ", "w̥")
-            body = applySuperGlideMap(body)
+            body = normalizeHomoglyphs(body).replace('ʻ', 'ʰ').replace("'", "").replace("ẘ", "w̥")
+            body = applySuperGlides(body)
+            body = applyVowelNasalSuper(body)
             body = MURMUR_STOP_RE.replace(body) { "${it.groupValues[1]}ʱ" }
-            body = UNREGISTERED_SUPER_RE.replace(body, "")
-            body = STOP_FINAL_RE.replace(body) { "${it.groupValues[1]}̚" }
+            body = stripOrPromoteUnregisteredSupers(body)
             body = body.replace("ʔ̚", "ʔ").replace("ʔʰ", "ʔ")
 
             val ipa = Normalizer.normalize(body, Normalizer.Form.NFC).trim()
@@ -864,6 +952,7 @@ internal object McpDictNormalizer {
             out.add(
                 McpDictReading(
                     ipa = ipa,
+                    displayIpa = displayIpa.ifEmpty { ipa },
                     raw = tok,
                     toneClass = "",
                     toneName = "",

@@ -89,10 +89,20 @@ const yueRes = api.g2p.lookupCantoneseHanRun('香港', yueLex);
 assert.ok(yueRes.length === 2 && yueRes[0].length > 0, 'Cantonese dictionary lookup failed');
 const yueIpa = yueRes.map((choices) => api.g2p.jyutpingToNarrowIpa(choices[0])).join(' ');
 
-// 3. Sinitic Dialect (Shanghai Wu)
+// 3. Sinitic Dialects (Shanghai Wu + restored Beida 18-dialect catalog-only shard)
+assert.strictEqual(api.g2p.SINITIC_DIALECT_SCHEMES.length, 5, 'Expected 5 built-in Sinitic dialect schemes');
+assert.strictEqual(api.g2p.resolveLegacySiniticDialectId('beida-18'), 'beida-18');
 const wuLex = await api.g2p.loadSiniticDialectDictionary('wuu-sh');
 const wuHits = api.g2p.lookupSiniticDialectHanRun('上海', wuLex);
 assert.ok(wuHits && wuHits.length > 0 && wuHits[0].length > 0, 'Shanghai Wu lookup failed');
+const beidaLex = await api.g2p.loadSiniticDialectDictionary('beida-18');
+assert.strictEqual(beidaLex.catalogOnly, true, 'beida-18 must remain catalogOnly');
+assert.ok(beidaLex.orderedKeys.length > 15000, `Unexpected beida-18 entry count: ${beidaLex.orderedKeys.length}`);
+assert.deepStrictEqual(
+  Array.from(api.g2p.lookupSiniticDialectHanRun('北京上海', beidaLex), (arr) => Array.from(arr)),
+  [[], [], [], []],
+  'catalogOnly beida-18 must return empty per-char results for free-sentence lookup',
+);
 
 // 4. Historical Chinese (Zhengzhang & NullI/PBOC)
 const zhengLex = await api.g2p.loadHistoricalChineseDictionary('zhengzhang');
@@ -155,6 +165,9 @@ assert.strictEqual(api.frontend.phoneTraits('aː̆').lengthScale, 1.0, 'ː + bre
 assert.strictEqual(api.frontend.phoneTraits('aːː').lengthScale, 2.4, 'ːː lengthScale should clamp at 2.4');
 assert.strictEqual(api.frontend.normalizedPhone('ɔ˒'), 'ɔ\u0339', 'ɔ˒ must normalize to more-rounded U+0339');
 assert.strictEqual(api.frontend.normalizedPhone('ɔ˓'), 'ɔ\u031c', 'ɔ˓ must normalize to less-rounded U+031C');
+for (const tm of ['\u1dc4', '\u1dc5', '\u1dc6', '\u1dc7', '\u1dc8', '\u1dc9']) {
+  assert.strictEqual(api.g2p.looksLikeBareIpaToken(`a${tm}`), true, `Expected tone-marked bare IPA token: a${tm}`);
+}
 
 console.log('test_g2p_bundle OK:', JSON.stringify({
   bundleKB: Math.round(bundleCode.length / 1024),
