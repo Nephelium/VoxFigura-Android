@@ -70,11 +70,6 @@ data class HistoricalSchemeInfo(
     val shortLabel: String,
     val storageKind: String,
     val description: String,
-    val epistemicTier: String = "academic",
-    val derivationMode: String = "source-table",
-    val hiddenByDefault: Boolean = false,
-    val epistemicBadge: String = "",
-    val disclaimer: String = "",
 )
 
 @Serializable
@@ -362,12 +357,7 @@ class QuickJsG2pEngine(private val context: Context) {
                             name: s.name,
                             shortLabel: s.shortLabel,
                             storageKind: s.storageKind,
-                            description: s.description,
-                            epistemicTier: s.epistemicTier || 'academic',
-                            derivationMode: s.derivationMode || 'source-table',
-                            hiddenByDefault: Boolean(s.hiddenByDefault),
-                            epistemicBadge: s.epistemicBadge || '',
-                            disclaimer: s.disclaimer || ''
+                            description: s.description
                         })));
                     },
                     async lookupDialect(dialectId, hanText) {

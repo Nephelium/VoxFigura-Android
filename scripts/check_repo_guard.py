@@ -37,6 +37,10 @@ FORBIDDEN_TERMS = (
     "声道镜", "声道透视", "侧脸剖面", "录音反演",
     "普通嗓音", "漏气声", "紧嗓", "松嗓", "挤嗓",
     "气泡音", "气耳语", "悄悄话", "粗糙声", "提喉嗓", "压喉嗓",
+    "无声除阻",
+)
+FORBIDDEN_TERM_PATTERNS = (
+    (re.compile(r"无除阻(?!脉冲)"), "无除阻（应改为「无闻除阻」，仅「无除阻脉冲」除外）"),
 )
 TERM_CHECK_EXTS = {".kt", ".xml", ".md", ".js", ".css", ".html"}
 TERM_ALLOW_FILES = {"docs/TERMINOLOGY.md", "scripts/check_repo_guard.py"}
@@ -104,6 +108,9 @@ def main() -> int:
                 for term in FORBIDDEN_TERMS:
                     if term in text:
                         violations.append(f"[FORBIDDEN_TERM] {norm} contains non-standard term '{term}' (see docs/TERMINOLOGY.md)")
+                for pat, label in FORBIDDEN_TERM_PATTERNS:
+                    if pat.search(text):
+                        violations.append(f"[FORBIDDEN_TERM] {norm} contains non-standard term '{label}' (see docs/TERMINOLOGY.md)")
 
     if violations:
         print("check_repo_guard FAILED:", file=sys.stderr)

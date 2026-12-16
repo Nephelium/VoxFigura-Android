@@ -118,6 +118,8 @@
     var ext = String(filename || '').split('.').pop().toLowerCase();
     switch (ext) {
       case 'wav': return 'audio/wav';
+      case 'flac': return 'audio/flac';
+      case 'm4a': return 'audio/mp4';
       case 'mp3': return 'audio/mpeg';
       case 'mid':
       case 'midi': return 'audio/midi';
@@ -140,13 +142,27 @@
     }
   }
 
+  function notifyExportStatus(ok, message, opts) {
+    if (typeof window.__VF_EXPORT_RESULT__ === 'function') {
+      try {
+        window.__VF_EXPORT_RESULT__(Boolean(ok), String(message || ''), opts || null);
+      } catch (_e) {}
+    }
+  }
+
   async function saveUrlViaAndroidSaf(href, filenameHint, mimeHint) {
     var bridge = window.VoxFiguraAndroid;
     if (!bridge || typeof bridge.saveExport !== 'function' || !href) return false;
     var filename = String(filenameHint || 'voxfigura-export.bin').trim() || 'voxfigura-export.bin';
     var resp = await window.fetch(href);
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    if (!resp.ok) throw new Error('读取导出数据失败 (HTTP ' + resp.status + ')');
     var blob = await resp.blob();
+    if (!blob || !blob.size) throw new Error('导出内容为空');
+    var showedPreparing = false;
+    if (blob.size > 4 * 1024 * 1024) {
+      showedPreparing = true;
+      notifyExportStatus(true, '正在准备保存文件…', { persist: true });
+    }
     var mime = blob.type || mimeHint || guessMimeType(filename);
     var uploadUrl = '/api/android/export-temp?filename=' + encodeURIComponent(filename) + '&mime=' + encodeURIComponent(mime);
     var upResp = await window.fetch(uploadUrl, {
@@ -154,11 +170,16 @@
       headers: { 'Content-Type': 'application/octet-stream' },
       body: blob
     });
-    var meta = await upResp.json();
-    if (meta && meta.ok && meta.token) {
+    var meta = await upResp.json().catch(function () { return null; });
+    if (upResp.ok && meta && meta.ok && meta.token) {
+      if (showedPreparing) {
+        notifyExportStatus(true, '', { dismiss: true });
+      }
       bridge.saveExport(String(meta.token), String(meta.filename || filename), String(meta.mimeType || mime));
       return true;
     }
+    var errMsg = (meta && (meta.hint || (meta.error && meta.error.hint))) || ('保存暂存失败 (HTTP ' + upResp.status + ')');
+    notifyExportStatus(false, errMsg);
     return false;
   }
 
@@ -168,6 +189,7 @@
     window.__VF_SAVE_URL_EXPORT__ = function (url, filename, mimeHint) {
       return saveUrlViaAndroidSaf(url, filename, mimeHint).catch(function (err) {
         console.warn('[VoxFiguraAndroid] SAF export failed', err);
+        notifyExportStatus(false, '导出保存失败：' + (err && err.message ? err.message : '请重试'));
         return false;
       });
     };
@@ -183,8 +205,11 @@
       if (!href) return;
 
       saveUrlViaAndroidSaf(href, filename, '').catch(function (err) {
-        console.warn('[VoxFiguraAndroid] Export intercept failed, falling back', err);
-        nativeAnchorClick.call(anchor);
+        console.warn('[VoxFiguraAndroid] Export intercept failed', err);
+        notifyExportStatus(false, '导出保存失败：' + (err && err.message ? err.message : '请重试'));
+        if (!/^blob:/i.test(href)) {
+          nativeAnchorClick.call(anchor);
+        }
       });
     };
 
@@ -199,6 +224,7 @@
       var filename = (target.getAttribute('download') || 'voxfigura-export.bin').trim() || 'voxfigura-export.bin';
       saveUrlViaAndroidSaf(href, filename, '').catch(function (err) {
         console.warn('[VoxFiguraAndroid] Direct anchor download failed', err);
+        notifyExportStatus(false, '导出保存失败：' + (err && err.message ? err.message : '请重试'));
       });
     }, true);
   }
@@ -241,6 +267,21 @@
     };
   }
 
+  function prewarmStageIpaFonts() {
+    function warm() {
+      try {
+        if (!document.fonts || typeof document.fonts.load !== 'function') return;
+        document.fonts.load('400 24px "Doulos SIL"').catch(function () {});
+        document.fonts.load('400 24px "PTBIPAPlus"').catch(function () {});
+      } catch (_e) {}
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', warm, { once: true });
+    } else {
+      warm();
+    }
+  }
+
   var initial = readInitialProfile();
   window.__VF_INITIAL_DEVICE_PROFILE__ = initial;
   window.__VF_DEVICE_PROFILE__ = initial;
@@ -250,4 +291,5 @@
   seedInitialPreferences(initial);
   installDownloadInterceptor();
   installAndroidAudioSourceFallback();
+  prewarmStageIpaFonts();
 })();

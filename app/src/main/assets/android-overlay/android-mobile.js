@@ -443,7 +443,7 @@
       + '  <span style="font-size:12px;font-weight:600;">屏幕方向</span>'
       + '  <div class="vf-orient-seg">' + buildOrientationSegmentedHtml((currentProfile && currentProfile.defaultOrientation) || 'auto') + '</div>'
       + '</div>'
-      + '<div class="vf-more-desktop-note">提示：完整键盘快捷键、离线语音识别转写及 MP4 成片封装可在网页版或桌面 EXE 版使用。</div>';
+      + '<div class="vf-more-desktop-note">提示：完整键盘快捷键与离线语音识别转写可在桌面 EXE 版使用；剪辑台与发音卡 MP4 导出已在安卓端原生支持。</div>';
 
     sheet.querySelector('#vf-more-close').addEventListener('click', function () { setMoreSheetOpen(false); });
     sheet.querySelectorAll('[data-vf-route]').forEach(function (b) {
@@ -1448,7 +1448,7 @@
           var isLandscape = isPhone && root.classList.contains('vf-orient-landscape');
           if (!isPortrait && !isLandscape) return;
 
-          var srcBtn = t.closest('.pd-library .pd-source, .pd-library .pd-exp-hint button');
+          var srcBtn = t.closest('.pd-library .pd-source');
           if (srcBtn && !t.closest('.pd-pin-toggle')) {
             if (isPortrait) {
               setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
@@ -2757,9 +2757,14 @@
   }
 
   var exportToastTimer = 0;
-  window.__VF_EXPORT_RESULT__ = function (ok, message) {
-    var txt = String(message || (ok ? '已保存导出文件' : '导出未完成'));
+  window.__VF_EXPORT_RESULT__ = function (ok, message, opts) {
     var toast = document.getElementById('vf-android-export-toast');
+    if (opts && opts.dismiss) {
+      window.clearTimeout(exportToastTimer);
+      if (toast) toast.classList.remove('open');
+      return;
+    }
+    var txt = String(message || (ok ? '已保存导出文件' : '导出未完成'));
     if (!toast) {
       toast = el('div', { id: 'vf-android-export-toast', role: 'status', 'aria-live': 'polite' });
       document.body.appendChild(toast);
@@ -2768,9 +2773,10 @@
     setTextIfChanged(toast, txt);
     toast.classList.add('open');
     window.clearTimeout(exportToastTimer);
+    var durationMs = opts && opts.persist ? 60000 : 2600;
     exportToastTimer = window.setTimeout(function () {
       toast.classList.remove('open');
-    }, 2600);
+    }, durationMs);
   };
 
   window.__VF_APPLY_DEVICE_PROFILE__ = function (profile) {
@@ -2836,7 +2842,8 @@
       }
       return 'handled';
     }
-    var modalMask = document.querySelector('dialog[open], .export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, .vc-tour-root, .kf-popover, .pd-import-modal, .ap-modal-card, .midi-modal-card, .batch-fill-card, .missing-ipa-modal-card, .rm-reconstruct-dialog, .style-lab-float');
+    var modalMasks = document.querySelectorAll('dialog[open], .export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, .vc-tour-root, .kf-popover, .pd-import-modal, .ap-modal-card, .midi-modal-card, .batch-fill-card, .missing-ipa-modal-card, .rm-reconstruct-dialog, .style-lab-float');
+    var modalMask = modalMasks.length ? modalMasks[modalMasks.length - 1] : null;
     if (modalMask) {
       var mClose = modalMask.querySelector('button[aria-label*="关闭"], button[title*="关闭"], .vc-tour-icon-close');
       if (mClose) {
@@ -2985,6 +2992,18 @@
     }
   }
 
+  var lastKeepScreenOn = false;
+  function syncExportWakeLock() {
+    var exporting = Boolean(document.querySelector('.movie-export .movie-progress, .phonetic-card-studio .export-progress-track'));
+    if (exporting === lastKeepScreenOn) return;
+    lastKeepScreenOn = exporting;
+    if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.setKeepScreenOn === 'function') {
+      try {
+        window.VoxFiguraAndroid.setKeepScreenOn(exporting);
+      } catch (_e) {}
+    }
+  }
+
   var rafScheduled = false;
   function scheduleSync() {
     if (rafScheduled) return;
@@ -2996,6 +3015,7 @@
       enhanceWorkbenchSubtabs();
       enhanceSettingsView();
       syncAndroidVersionAndSuppressWebUpdateModal();
+      syncExportWakeLock();
       syncNavHighlightAndTheme();
     });
   }
@@ -3139,6 +3159,12 @@
         }
       }, true);
     }
+    window.addEventListener('pagehide', function () {
+      if (lastKeepScreenOn && window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.setKeepScreenOn === 'function') {
+        lastKeepScreenOn = false;
+        try { window.VoxFiguraAndroid.setKeepScreenOn(false); } catch (_e) {}
+      }
+    });
     window.addEventListener('resize', syncFromNativeOrWindow);
     window.addEventListener('orientationchange', function () {
       window.setTimeout(syncFromNativeOrWindow, 60);

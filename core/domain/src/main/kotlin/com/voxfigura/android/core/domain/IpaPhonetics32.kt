@@ -52,7 +52,7 @@ object IpaPhonetics32 {
         "\u0303\u0306\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320" +
             "\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346" +
             "\u0347\u0348\u0351\u0357" +
-            "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ" +
+            "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ʴːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ" +
             "ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡ"
         ).toSet()
 
@@ -83,7 +83,9 @@ object IpaPhonetics32 {
 
     private val COMBINING_TONE_MARKS_RE = Regex("[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9]+")
     private val SUPRASEGMENTAL_TONE_MARKS_RE = Regex(
-        "[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9\u02e5-\u02e9\ua712-\ua716\u2070\u00b9\u00b2\u00b3\u2074\u2075\ua71b\ua71c\u2197\u2198]+",
+        "(?:[\u02e5-\u02e9\ua712-\ua716][\u0330\u0324]*" +
+            "|[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9" +
+            "\u2070\u00b9\u00b2\u00b3\u2074\u2075\ua71b\ua71c\u2197\u2198])+",
     )
 
     private val PHONATION_DIACRITICS_NFD: Set<Char> =

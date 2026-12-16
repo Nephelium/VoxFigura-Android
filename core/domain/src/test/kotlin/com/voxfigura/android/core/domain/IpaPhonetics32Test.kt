@@ -272,4 +272,23 @@ class IpaPhonetics32Test {
         assertEquals(-0.06f, voicelessM[25], 1e-5f)
         assertTrue("Expected voiceless nasal m̥ ASP_G >= 0.72, got ${voicelessM[30]}", voicelessM[30] >= 0.72f)
     }
+
+    @Test
+    fun extendedModifiersAndCreakyToneStrippingMatchUpstream() {
+        // Creaky/breathy marks attached directly to Chao tone letters strip cleanly without corrupting vowel phonation
+        assertEquals("ɜ", IpaPhonetics32.stripIpaToneMarks("ɜ˨˩\u0330"))
+        assertEquals("o", IpaPhonetics32.stripIpaToneMarks("o˥\u0324"))
+        assertEquals("a\u0330", IpaPhonetics32.stripIpaToneMarks("a\u0330"))
+        assertEquals("o\u0324", IpaPhonetics32.stripIpaToneMarks("o\u0324"))
+
+        // Representative extended IPA modifiers (incl. ɘʴ, t͡ɕˢ, ɲ˖, ɹ̩̃, n̻̍ʲ) resolve cleanly
+        val extendedTokens = listOf(
+            "t\u0361ɕˢ", "t\u0361ɕˢʰ", "ɕˢ", "ɲ˖", "t\u0361ʃ˞", "t\u0361ʃ˞ʰ", "ʃ˞", "ɹ̠˞",
+            "ɘʴ", "ɘ̻˞", "ɵ̻˞", "ȋ̞", "ɹ̩̃", "ɰ̃", "n̻̍ʲ", "ʌ˞", "ɵ̯˞", "ʋ", "q", "qʰ", "χ",
+        )
+        for (tok in extendedTokens) {
+            val (_, ok) = IpaPhonetics32.ipaToPhonFeatures32Checked(tok)
+            assertTrue("Expected extended IPA token '$tok' to match 32D phonetics", ok)
+        }
+    }
 }

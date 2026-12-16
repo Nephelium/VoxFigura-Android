@@ -299,6 +299,17 @@ class LocalEngineServerTest {
         assertTrue(stagedFile.isFile)
         assertArrayEquals(samplePayload, stagedFile.readBytes())
 
+        // /api/android/export-temp rejects declared payloads exceeding MAX_EXPORT_BINARY_BYTES (512 MiB) with 413
+        val oversizedStatus = rawSocketStatusLine(
+            "POST /api/android/export-temp?filename=huge.webm&mime=video/webm HTTP/1.1\r\n" +
+                "Host: 127.0.0.1:${info.port}\r\n" +
+                "Content-Type: application/octet-stream\r\n" +
+                "Content-Length: ${ServerSecurityGuard.MAX_EXPORT_BINARY_BYTES + 1L}\r\n" +
+                "Cookie: ${ServerSecurityGuard.SESSION_COOKIE_NAME}=${info.sessionToken}\r\n" +
+                "Connection: close\r\n\r\n",
+        )
+        assertTrue("Expected 413 for >512 MiB export-temp, got: $oversizedStatus", oversizedStatus.contains(" 413 "))
+
         // /api/m27/transcribe clean 503
         val transcribe = request(
             method = "POST",
@@ -569,7 +580,7 @@ class LocalEngineServerTest {
         val manifest = obj["manifest"]!!.jsonObject
         assertEquals("voxfigura/update-manifest", manifest["schema"]?.jsonPrimitive?.content)
         val channels = manifest["channels"]!!.jsonObject
+        assertEquals(setOf("public"), channels.keys)
         assertEquals("0.0.0", channels["public"]?.jsonObject?.get("version")?.jsonPrimitive?.content)
-        assertEquals("0.0.0", channels["hackathon"]?.jsonObject?.get("version")?.jsonPrimitive?.content)
     }
 }

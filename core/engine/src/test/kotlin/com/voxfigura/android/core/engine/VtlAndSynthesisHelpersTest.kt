@@ -531,5 +531,21 @@ class VtlAndSynthesisHelpersTest {
         )
         // Voiceless limb 'k' dominates source13 over voiced 'b'
         assertEquals(kPose[25], kbPose[25], 1e-6f)
+
+        // Representative extended IPA tokens resolve to finite poses (and ɜ˨˩̰ matches ɜ, not creaky)
+        val extendedTokens = listOf(
+            "t\u0361ɕˢ", "t\u0361ɕˢʰ", "ɕˢ", "ɲ˖", "t\u0361ʃ˞", "t\u0361ʃ˞ʰ", "ʃ˞", "ɹ̠˞",
+            "ɘʴ", "ɘ̻˞", "ɵ̻˞", "ȋ̞", "ɹ̩̃", "ɰ̃", "n̻̍ʲ", "ʌ˞", "ɵ̯˞", "ʋ", "q", "qʰ", "χ",
+        )
+        for (tok in extendedTokens) {
+            val p = CanonicalM33PoseBank.lookupPoseNormSync(bank, tok)
+            assertEquals("Expected 33D pose for extended IPA token $tok", 33, p.size)
+            assertTrue("Expected finite pose values for extended IPA token $tok", p.all { it.isFinite() })
+        }
+        val poseMidOpen = CanonicalM33PoseBank.lookupPoseNormSync(bank, "ɜ")
+        val poseToneCreaky = CanonicalM33PoseBank.lookupPoseNormSync(bank, "ɜ˨˩\u0330")
+        for (j in 0 until 33) {
+            assertEquals("ɜ˨˩̰ dim[$j] must match plain ɜ after tone stripping", poseMidOpen[j], poseToneCreaky[j], 1e-5f)
+        }
     }
 }

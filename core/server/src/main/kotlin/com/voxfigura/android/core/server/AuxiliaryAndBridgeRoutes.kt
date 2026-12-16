@@ -1,17 +1,13 @@
 package com.voxfigura.android.core.server
 
 import com.voxfigura.android.core.engine.EngineSessionManager
-import com.voxfigura.android.core.engine.WavCodec
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.header
 import io.ktor.server.response.header
-import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -24,14 +20,13 @@ import java.util.UUID
 
 /**
  * Registers `/api/health`, zero-error-toast desktop compatibility shims (`/api/app/...`, `/api/ai/...`,
- * `/api/portable/cache`, `/api/studio/...`, `/api/explore/...`), and `/api/android/export-temp`.
+ * `/api/portable/cache`, `/api/explore/fetch-url`), and `/api/android/export-temp`.
  */
 internal fun Route.registerAuxiliaryAndBridgeRoutes(
     sessionManager: EngineSessionManager?,
     cacheDir: File,
     @Suppress("UNUSED_PARAMETER") appVersionName: String,
     portProvider: () -> Int,
-    compressedAudioDecoder: CompressedAudioDecoder? = null,
 ) {
     val jsonParser = Json { ignoreUnknownKeys = true }
 
@@ -123,7 +118,6 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
                         "channels",
                         buildJsonObject {
                             put("public", buildJsonObject { put("version", JsonPrimitive("0.0.0")) })
-                            put("hackathon", buildJsonObject { put("version", JsonPrimitive("0.0.0")) })
                         },
                     )
                 },
@@ -221,66 +215,11 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
         ServerSecurityGuard.respondJsonString(call, """{"ok":true,"portable":false}""")
     }
 
-    get("/api/studio/encoder") {
-        ServerSecurityGuard.respondJsonString(
-            call,
-            """{"encoder":"android-browser","encoderLabel":"浏览器原生导出 (WebM / WAV)"}""",
-        )
-    }
-
-    post("/api/studio/audio") {
-        val fmt = call.request.queryParameters["format"]?.trim()?.lowercase() ?: "wav"
-        val body = ServerSecurityGuard.readLimitedBodyBytes(call, ServerSecurityGuard.DEFAULT_MAX_BODY_BYTES) ?: return@post
-        if (fmt == "wav") {
-            val dec = try {
-                withContext(Dispatchers.IO) {
-                    AudioFormatDecoder.decodeAudioBytesToMonoFloat(
-                        body,
-                        call.request.header("X-Filename"),
-                        compressedAudioDecoder,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (err: Exception) {
-                ServerSecurityGuard.respondError(call, HttpStatusCode.BadRequest, "validation_error", "无效音频体: ${err.message}")
-                return@post
-            }
-            val encoded = WavCodec.encodePcm16Wav(dec.samples, dec.sampleRateHz)
-            call.respondBytes(encoded, ContentType("audio", "wav"), HttpStatusCode.OK)
-        } else {
-            ServerSecurityGuard.respondError(
-                call,
-                HttpStatusCode.NotImplemented,
-                "unsupported_format",
-                "Android 端请直接选择 WAV 无损导出；MP3 / FLAC 等服务端转码请前往网页版或桌面 EXE 版使用",
-            )
-        }
-    }
-
-    post("/api/studio/movie") {
-        ServerSecurityGuard.respondError(
-            call,
-            HttpStatusCode.NotImplemented,
-            "unsupported_format",
-            "Android 端视频导出请切换 WebM 格式；完整 FFmpeg MP4/MOV 成片封装请前往网页版或桌面 EXE 版",
-        )
-    }
-
     post("/api/explore/fetch-url") {
         ServerSecurityGuard.readLimitedBodyBytes(call, 32L * 1024L) ?: return@post
         ServerSecurityGuard.respondJsonString(
             call,
             """{"ok":false,"blocked":false,"message":"Android 本地运行模式下暂不支持网页外链抓取，需要在线网页解析可前往网页版或桌面 EXE 版使用"}""",
-        )
-    }
-
-    post("/api/explore/card-job") {
-        ServerSecurityGuard.respondError(
-            call,
-            HttpStatusCode.NotImplemented,
-            "unsupported_format",
-            "Android 端暂不支持服务端卡片离线转码，请直接在浏览器画布导出图片，或前往网页版 / 桌面 EXE 版使用",
         )
     }
 
@@ -307,11 +246,35 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
                 }
             }
         }
+        val declaredBytes = call.request.header(HttpHeaders.ContentLength)?.toLongOrNull()
+        if (declaredBytes != null && declaredBytes > ServerSecurityGuard.MAX_EXPORT_BINARY_BYTES) {
+            call.response.header(HttpHeaders.Connection, "close")
+            ServerSecurityGuard.respondError(
+                call,
+                HttpStatusCode.PayloadTooLarge,
+                "payload_too_large",
+                "导出文件超过单次暂存上限（512 MiB），建议分段导出自定义区间",
+            )
+            return@post
+        }
+        if (declaredBytes != null && declaredBytes > 0L) {
+            val usableBytes = withContext(Dispatchers.IO) { runCatching { exportDir.usableSpace }.getOrDefault(Long.MAX_VALUE) }
+            val reserveBytes = 32L * 1024L * 1024L
+            if (usableBytes != Long.MAX_VALUE && usableBytes < declaredBytes + reserveBytes) {
+                ServerSecurityGuard.respondError(
+                    call,
+                    HttpStatusCode.InsufficientStorage,
+                    "insufficient_storage",
+                    "设备可用缓存空间不足，请清理空间后重试导出",
+                )
+                return@post
+            }
+        }
         val outFile = File(exportDir, "${token}_$safeName")
 
         val written = withContext(Dispatchers.IO) {
             FileOutputStream(outFile).use { fos ->
-                ServerSecurityGuard.streamLimitedBodyTo(call, fos, ServerSecurityGuard.DEFAULT_MAX_BODY_BYTES)
+                ServerSecurityGuard.streamLimitedBodyTo(call, fos, ServerSecurityGuard.MAX_EXPORT_BINARY_BYTES)
             }
         }
         if (written == null) {

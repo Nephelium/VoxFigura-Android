@@ -34,6 +34,7 @@ object ServerSecurityGuard {
     const val SESSION_COOKIE_NAME = "vf_session"
     const val DEFAULT_MAX_BODY_BYTES = 64L * 1024L * 1024L
     const val MAX_MOUNT_BINARY_BYTES = 256L * 1024L * 1024L
+    const val MAX_EXPORT_BINARY_BYTES = 512L * 1024L * 1024L
 
     fun sanitizeRelativePath(rawPath: String): String? {
         val preserved = rawPath.replace("+", "%2B")

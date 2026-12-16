@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -620,6 +621,7 @@ class MainActivity : ComponentActivity() {
         pendingFilePathCallback = null
         pendingExportFile?.delete()
         pendingExportFile = null
+        runCatching { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         if (::webView.isInitialized) {
             webView.removeJavascriptInterface("VoxFiguraAndroid")
             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -713,6 +715,18 @@ class MainActivity : ComponentActivity() {
                 val ctrl = WindowCompat.getInsetsController(window, window.decorView)
                 ctrl.isAppearanceLightStatusBars = !isDark
                 ctrl.isAppearanceLightNavigationBars = !isDark
+            }
+        }
+
+        @JavascriptInterface
+        fun setKeepScreenOn(keepOn: Boolean) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (keepOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
         }
 

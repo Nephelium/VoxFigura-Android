@@ -1,7 +1,7 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "1c1e9bdb713353afcba7e33c9277ecacbc21d3aa",
-  "upstream_dirty": true,
+  "upstream_commit": "ba93a3cde9c979da5c3f0f67499e44c7a8692625",
+  "upstream_dirty": false,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
     "https://nephelium.github.io/VoxFigura/app/"
@@ -805,13 +805,13 @@
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/manifest.json",
-      "upstream_sha256": "8c558fc8bc61fbece2f2d94990a4fd43e3f3366c49b0a884c7087086375fd5ce",
-      "upstream_bytes": 6465,
+      "upstream_sha256": "18f9bfb43b7fddb0d7ad3f1540fafaa64e1a98f326344395924436ecf827411e",
+      "upstream_bytes": 6282,
       "target_rel": "dicts/mc-qieyun-v1/manifest.json",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 6465,
-      "target_sha256": "8c558fc8bc61fbece2f2d94990a4fd43e3f3366c49b0a884c7087086375fd5ce"
+      "target_bytes": 6282,
+      "target_sha256": "18f9bfb43b7fddb0d7ad3f1540fafaa64e1a98f326344395924436ecf827411e"
     },
     {
       "id": "dicts/mc-qieyun-v1/positions.tsv.vfgz",
@@ -968,19 +968,6 @@
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
       "target_bytes": 16300,
       "target_sha256": "13bb28547832cc86da3acecbe51abbe2b6c6ca1cc66bd2b536dff40a5ab89854"
-    },
-    {
-      "id": "dicts/mc-qieyun-v1/schemes/yec-en-hua.tsv.vfgz",
-      "category": "dictionary",
-      "tier": "bundled",
-      "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/schemes/yec-en-hua.tsv.gz",
-      "upstream_sha256": "533cd259fbdefbb0e3c0defc420a31825a83aed25289974b5805ea3a70539c38",
-      "upstream_bytes": 14171,
-      "target_rel": "dicts/mc-qieyun-v1/schemes/yec-en-hua.tsv.vfgz",
-      "compress_gz": false,
-      "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 14171,
-      "target_sha256": "533cd259fbdefbb0e3c0defc420a31825a83aed25289974b5805ea3a70539c38"
     },
     {
       "id": "dicts/mc-qieyun-v1/schemes/zhengzhang.tsv.vfgz",
@@ -1169,13 +1156,13 @@
       "category": "catalog",
       "tier": "bundled",
       "upstream_rel": "public/data/ipa-plus-catalog.json",
-      "upstream_sha256": "98c6a59addf7f56d1076da2e2fef5f87de23106b12b521205ea909977e71550d",
-      "upstream_bytes": 2352299,
+      "upstream_sha256": "976b9d016c1fca4a361de702b3cbd6f5e3caa9da962d125efbdeed826e279491",
+      "upstream_bytes": 2308936,
       "target_rel": "catalog/ipa-plus-catalog.json.vfgz",
       "compress_gz": true,
       "license": "CC-BY-SA / GPL-3.0-or-later",
-      "target_bytes": 130198,
-      "target_sha256": "fd3f33dfba6804d9e8132d1d9360b7303bc051212cd845cd812c99f4db0bdf56"
+      "target_bytes": 129669,
+      "target_sha256": "c151d94fa8a042c561b502b6ff1184b418e324f08600eccc0f367f6e29804d02"
     },
     {
       "id": "acoustic/canonical-m33-poses-narrow.json",
@@ -1886,8 +1873,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 344529,
-      "target_sha256": "36d68597f589e307e1e71b8cb140162d35ec134949035e750b3b2bdf63800f44",
+      "target_bytes": 345016,
+      "target_sha256": "f8ec20bb0f3b28433acad03f8f028d88f17993844c053a73abfe6499a24cbf41",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2195,9 +2182,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 78657,
-    "manifest_sha256": "ed343c0a4202b43463e80f51c785571187504b47f346389b31d9364d4fd6cec6",
+    "manifest_sha256": "29b3f1caccb8e99a226e87f9f849e76dedbbd138c721423e8effa1ed5c1e2ac8",
     "file_count": 467,
-    "total_bytes": 36721956
+    "total_bytes": 36694461
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

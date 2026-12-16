@@ -17,6 +17,7 @@ import io.ktor.server.application.call
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.path
 import io.ktor.server.routing.routing
@@ -45,6 +46,7 @@ data class LocalEngineServices(
     val mcpDictBridge: McpDictBridge? = null,
     val mcpDictFilePicker: McpDictFilePicker? = null,
     val compressedAudioDecoder: CompressedAudioDecoder? = null,
+    val mediaEncoderBackend: StudioMediaEncoderBackend? = null,
 )
 
 data class StartedServerInfo(
@@ -65,6 +67,10 @@ class LocalEngineServer(
 ) {
     private val interactiveDispatcher = Dispatchers.Default.limitedParallelism(2)
     private val heavyDispatcher = Dispatchers.Default.limitedParallelism(2)
+    private val studioMediaJobManager = StudioMediaJobManager(
+        cacheDir = services.cacheDir,
+        backend = services.mediaEncoderBackend,
+    )
     private val lock = Any()
 
     @Volatile
@@ -84,7 +90,16 @@ class LocalEngineServer(
             val bootNonce = randomHex(16)
             boundPort = 0
 
-            val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+            val server = embeddedServer(
+                factory = CIO,
+                configure = {
+                    connector {
+                        host = "127.0.0.1"
+                        port = 0
+                    }
+                    connectionIdleTimeoutSeconds = 180
+                },
+            ) {
                 intercept(ApplicationCallPipeline.Plugins) {
                     val allowed = ServerSecurityGuard.enforceRequestGuard(
                         call = call,
@@ -129,6 +144,10 @@ class LocalEngineServer(
                         cacheDir = services.cacheDir,
                         appVersionName = services.appVersionName,
                         portProvider = { boundPort },
+                    )
+                    registerStudioMediaRoutes(
+                        cacheDir = services.cacheDir,
+                        jobManager = studioMediaJobManager,
                         compressedAudioDecoder = services.compressedAudioDecoder,
                     )
                     registerVtlApiRoutes(
@@ -180,6 +199,7 @@ class LocalEngineServer(
     fun stop(gracePeriodMillis: Long = 1500L, timeoutMillis: Long = 3000L) {
         synchronized(lock) {
             val current = engine ?: return
+            runCatching { studioMediaJobManager.closeAll() }
             runCatching { current.stop(gracePeriodMillis, timeoutMillis) }
             runCatching { services.mcpDictBridge?.close() }
             engine = null

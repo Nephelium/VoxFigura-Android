@@ -591,8 +591,14 @@ internal fun Route.registerVtlApiRoutes(
 
         // Pure reference M33 playback when tract_frames is absent
         if (refPhysArr != null && tractArr == null) {
-            require(refPhysArr.isNotEmpty() && refPhysArr.size <= 3000) {
-                "reference_m33_phys_50hz 帧数必须在 [1, 3000] 范围内"
+            if (refPhysArr.isEmpty()) {
+                throw IllegalArgumentException("reference_m33_phys_50hz 控制轨为空（0 帧），请先选择非空音段")
+            }
+            if (refPhysArr.size > 3000) {
+                val durS = String.format(java.util.Locale.US, "%.1f", refPhysArr.size / 50.0)
+                throw IllegalArgumentException(
+                    "单次 Tract2Vox-Lite 神经合成超出 60 秒单窗上限（当前 ${refPhysArr.size} 帧 @ 50 Hz，约 $durS 秒；上限 3000 帧）。请缩短片段、框选较短范围或由工作台自动分段合成。",
+                )
             }
             val parsedRows = parseRefM33Checked(refPhysArr)
             val n50 = parsedRows.size
@@ -661,7 +667,17 @@ internal fun Route.registerVtlApiRoutes(
         val prArr = obj["pressure_pa"].asJsonArrayOrNull() ?: throw IllegalArgumentException("缺少 pressure_pa")
         val nonNullTractArr = tractArr ?: throw IllegalArgumentException("缺少 tract_frames")
         val nIn = nonNullTractArr.size
-        require(nIn in 1..24000 && f0Arr.size == nIn && prArr.size == nIn) {
+        val maxFrames = 60 * stepHz
+        if (nIn < 1) {
+            throw IllegalArgumentException("合成控制轨为空（0 帧），请先编译有效文本或选择非空音段后重试")
+        }
+        if (nIn > maxFrames) {
+            val durS = String.format(java.util.Locale.US, "%.1f", nIn.toDouble() / stepHz.toDouble())
+            throw IllegalArgumentException(
+                "单次合成请求超出 60 秒单窗上限（当前 $nIn 帧 @ $stepHz Hz，约 $durS 秒；上限 $maxFrames 帧）。请缩短片段、在时间轴框选 60 秒以内范围，或由工作台自动分段合成。",
+            )
+        }
+        require(f0Arr.size == nIn && prArr.size == nIn) {
             "tract_frames / f0_hz / pressure_pa 长度必须一致 ($nIn, ${f0Arr.size}, ${prArr.size})"
         }
         val sampleCount48 = obj["sample_count"].intOrNull() ?: (nIn * stepSamples)
@@ -944,12 +960,18 @@ internal fun Route.registerVtlApiRoutes(
         }
 
         val resolved = runCatching { resolveAnnotationTrajectory(obj) }.getOrElse { err ->
-            val isMissingModel = err.message?.contains("未就绪") == true
+            val msg = err.message ?: "合成参数无效"
+            val isMissingModel = msg.contains("未就绪")
+            val isOutOfRange = msg.contains("超出 60 秒单窗上限") || msg.contains("为空（0 帧）")
             ServerSecurityGuard.respondError(
                 call,
                 if (isMissingModel) HttpStatusCode.ServiceUnavailable else HttpStatusCode.BadRequest,
-                if (isMissingModel) "model_unavailable" else "validation_error",
-                err.message ?: "合成参数无效",
+                when {
+                    isMissingModel -> "model_unavailable"
+                    isOutOfRange -> "out_of_range"
+                    else -> "validation_error"
+                },
+                msg,
             )
             return@post
         }
@@ -1058,12 +1080,18 @@ internal fun Route.registerVtlApiRoutes(
         }
 
         val resolved = runCatching { resolveAnnotationTrajectory(obj) }.getOrElse { err ->
-            val isMissingModel = err.message?.contains("未就绪") == true
+            val msg = err.message ?: "流式合成参数无效"
+            val isMissingModel = msg.contains("未就绪")
+            val isOutOfRange = msg.contains("超出 60 秒单窗上限") || msg.contains("为空（0 帧）")
             ServerSecurityGuard.respondError(
                 call,
                 if (isMissingModel) HttpStatusCode.ServiceUnavailable else HttpStatusCode.BadRequest,
-                if (isMissingModel) "model_unavailable" else "validation_error",
-                err.message ?: "流式合成参数无效",
+                when {
+                    isMissingModel -> "model_unavailable"
+                    isOutOfRange -> "out_of_range"
+                    else -> "validation_error"
+                },
+                msg,
             )
             return@post
         }

@@ -157,11 +157,24 @@ def collect_bundled_specs(upstream: Path) -> list[dict]:
 
     # 1. Dictionaries under public/vocal-tract/assets (stage .gz as .vfgz to bypass AAPT2 stripping)
     vt_assets = upstream / "public" / "vocal-tract" / "assets"
+    mc_manifest_path = vt_assets / "mc-qieyun-v1" / "manifest.json"
+    mc_active_files: set[str] | None = None
+    if mc_manifest_path.is_file():
+        mc_manifest = json.loads(mc_manifest_path.read_text(encoding="utf-8"))
+        if isinstance(mc_manifest.get("files"), dict):
+            mc_active_files = set(mc_manifest["files"].keys())
     for f in sorted(vt_assets.rglob("*")):
         if not f.is_file():
             continue
         rel_sub = f.relative_to(vt_assets).as_posix()
         if rel_sub in ("nasal.json", "nasal-section.mjs"):
+            continue
+        if (
+            rel_sub.startswith("mc-qieyun-v1/")
+            and rel_sub != "mc-qieyun-v1/manifest.json"
+            and mc_active_files is not None
+            and rel_sub[len("mc-qieyun-v1/"):] not in mc_active_files
+        ):
             continue
         if rel_sub == "head.json":
             add(f"public/vocal-tract/assets/{rel_sub}", "anatomy/head.json", "anatomy", "GPL-3.0-or-later")
@@ -379,18 +392,51 @@ def should_include_web_file(rel: str) -> bool:
 
 
 def verify_public_web_clean(dist_root: Path) -> None:
+    text_exts = {".html", ".js", ".mjs", ".json", ".css", ".svg", ".txt", ".dict"}
+    forbidden_name_brand = re.compile(r"知乎探索|刘看山|kanshan|zhida[-_]|zhihu", re.IGNORECASE)
     forbidden_chunk = re.compile(r"(?:ExploreLabView|ExploreExport|ExploreZhihuPanel|KanshanCompanion)-")
-    forbidden_text = re.compile(r"/api/zhihu/|/assets/kanshan/|刘看山|ZHIHU_ACCESS_SECRET|X-Zhihu-BYOK-Secret|openapi\.zhihu\.com")
+    forbidden_route_or_asset = re.compile(r"/api/(?:zhihu/|explore/repo-)|/assets/kanshan/")
+    forbidden_brand_content = re.compile(r"知乎探索|刘看山|kanshan|vocalcut\.hackathon\.zhihuNickname", re.IGNORECASE)
+    forbidden_credential = re.compile(
+        r"X-Zhihu-BYOK-Secret|zhihu-keyword|ZHIHU_ACCESS_SECRET|ZHIHU_OAUTH_APP_ID|"
+        r"ZHIHU_OAUTH_APP_KEY|ZHIHU_OAUTH_REDIRECT_URI|ZHIHU_OAUTH_POST_LOGIN_URL|"
+        r"ZHIHU_OAUTH_COOKIE_PATH|zhihu_search|zhihu-author-identity|"
+        r"developer\.zhihu\.com|openapi\.zhihu\.com",
+        re.IGNORECASE,
+    )
+    forbidden_contest_server = re.compile(
+        r"\b(?:contest-routes|hosted-zhihu|repo-knowledge|zhihu-cli|zhihu-author-defaults|zhihu-oauth)\.mjs\b",
+        re.IGNORECASE,
+    )
+    card_files: set[str] = set()
+    file_count = 0
     for f in dist_root.rglob("*"):
         if not f.is_file():
             continue
+        file_count += 1
         rel = f.relative_to(dist_root).as_posix()
-        if rel.startswith("assets/kanshan/") or forbidden_chunk.search(rel):
+        if rel.startswith("assets/CardHeaderButton-") and rel.endswith(".js"):
+            card_files.add("card-entry")
+        if rel.startswith("assets/browser-card-encoder-") and rel.endswith(".js"):
+            card_files.add("card-encoding")
+        if rel.startswith("assets/kanshan/") or forbidden_chunk.search(rel) or forbidden_name_brand.search(rel):
             raise RuntimeError(f"Public edition hygiene violation (file): {rel}")
-        if f.suffix.lower() in (".html", ".js", ".mjs", ".css", ".json"):
+        if f.suffix.lower() in text_exts:
             content = f.read_text(encoding="utf-8", errors="ignore")
-            if forbidden_text.search(content):
+            if "/api/explore/card-job" in content:
+                card_files.add("card-encoding")
+            if (
+                forbidden_route_or_asset.search(content)
+                or forbidden_brand_content.search(content)
+                or forbidden_credential.search(content)
+                or forbidden_contest_server.search(content)
+            ):
                 raise RuntimeError(f"Public edition hygiene violation (content): {rel}")
+    if file_count == 0:
+        raise RuntimeError("Public edition build output is empty")
+    missing_cards = [k for k in ("card-entry", "card-encoding") if k not in card_files]
+    if missing_cards:
+        raise RuntimeError(f"Public edition missing required card artifacts: {', '.join(missing_cards)}")
 
 
 ANDROID_WEB_TERM_REPLACEMENTS = (
@@ -399,11 +445,15 @@ ANDROID_WEB_TERM_REPLACEMENTS = (
     ("录音反演与重建", "声道重构"),
     ("导入录音反演 50 Hz", "导入录音进行声道重构，生成 50 Hz"),
     ("录音反演", "声道重构"),
+    ("无声除阻", "无闻除阻"),
+    ("无除阻入声尾", "无闻除阻入声尾"),
+    ("补无除阻", "补无闻除阻"),
 )
+FORBIDDEN_ANDROID_WEB_TERM_RE = re.compile(r"录音反演|无声除阻|无除阻(?!脉冲)")
 
 
 def normalize_android_web_terms(text: str) -> str:
-    if "录音反演" not in text:
+    if not FORBIDDEN_ANDROID_WEB_TERM_RE.search(text):
         return text
     out = text
     for old, new in ANDROID_WEB_TERM_REPLACEMENTS:
@@ -469,7 +519,7 @@ def sync_public_web(upstream: Path, lock: dict) -> None:
         e["rel"]
         for e in manifest_entries
         if Path(e["rel"]).suffix.lower() in (".html", ".js", ".mjs", ".css", ".json")
-        and "录音反演" in (web_dst / e["rel"]).read_text(encoding="utf-8", errors="ignore")
+        and FORBIDDEN_ANDROID_WEB_TERM_RE.search((web_dst / e["rel"]).read_text(encoding="utf-8", errors="ignore"))
     ]
     if remaining:
         raise RuntimeError(f"Unreplaced forbidden term in web assets: {remaining}")

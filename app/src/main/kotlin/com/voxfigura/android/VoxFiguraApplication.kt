@@ -20,6 +20,7 @@ import com.voxfigura.android.core.server.AndroidAssetSource
 import com.voxfigura.android.core.server.AndroidMcpContentOpener
 import com.voxfigura.android.core.server.AndroidMcpSqliteDbFactory
 import com.voxfigura.android.core.server.AndroidMediaAudioDecoder
+import com.voxfigura.android.core.server.AndroidMediaCodecEncoderBackend
 import com.voxfigura.android.core.server.LocalEngineServer
 import com.voxfigura.android.core.server.LocalEngineServices
 import com.voxfigura.android.core.server.McpDictBridge
@@ -121,6 +122,7 @@ class VoxFiguraApplication : Application() {
                 mcpDictBridge = mcpDictBridge,
                 mcpDictFilePicker = forwardingMcpDictPicker,
                 compressedAudioDecoder = AndroidMediaAudioDecoder(cacheDir),
+                mediaEncoderBackend = AndroidMediaCodecEncoderBackend(cacheDir),
             ),
         )
     }

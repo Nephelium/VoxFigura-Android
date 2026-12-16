@@ -4732,27 +4732,6 @@ html.vf-android-phone.vf-orient-portrait .mx-head-meta {
   max-height: calc(100dvh - var(--android-safe-top) - var(--m-top-h) - max(var(--android-safe-bottom), var(--android-ime-bottom)) - 14px) !important;
 }
 
-.vf-android-phone .pd-exp-hint {
-  margin-top: 6px !important;
-  padding: 5px 7px !important;
-  gap: 5px !important;
-  font-size: 10.5px !important;
-}
-
-.vf-android-phone .pd-exp-hint > button {
-  min-height: 28px !important;
-}
-
-.vf-android-phone .pd-exp-footer {
-  margin-top: 8px !important;
-  padding-top: 6px !important;
-}
-
-.vf-android-phone .pd-exp-toggle {
-  min-height: 30px !important;
-  font-size: 11px !important;
-}
-
 .vf-android-phone .setting-row > div:last-child:not(:first-child) {
   flex-wrap: wrap !important;
   max-width: 100% !important;

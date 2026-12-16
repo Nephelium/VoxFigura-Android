@@ -1,12 +1,12 @@
 # VoxFigura-Android 系统架构设计
 
-## 1. 技术栈与模块边界（v1.1.0 / Core 2.2）
+## 1. 技术栈与模块边界（v1.1.5 / Core 2.2）
 
 ```text
 :app (Compose Shell, Android WebView, 顶部撤销/重做叠加层, PackManagerSheet, AppUpdateSheet, SAF Picker)
   │  └─ loopback HTTP/1.1 + HttpOnly SameSite=Strict Cookie + Host/Origin 校验
   ▼
-:core:server (Ktor CIO LocalEngineServer: 静态/gzip/.vfgz 资源服务, VTL/M27/Model/MCPDict API, Android 重定位与临时导出)
+:core:server (Ktor CIO LocalEngineServer: 静态/gzip/.vfgz 资源服务, VTL/M27/Model/MCPDict API, 原生 MediaCodec/EGL MP4 与 M4A 编码, Android SAF 暂存导出)
   ├── :core:domain   (纯 JVM: M33 33维契约, 32维音标特征, 15组 VoQS 预设, 48kHz 半开区间, Pa)
   ├── :core:assets   (upstream-lock.json SHA-256 校验, browser-models/ 双镜像断点续传, .vfpack 本地导入)
   ├── :core:g2p      (嵌入式 QuickJS 128 MiB 单线程沙箱 + g2p-core.bundle.js + AssetManager 按需解压)

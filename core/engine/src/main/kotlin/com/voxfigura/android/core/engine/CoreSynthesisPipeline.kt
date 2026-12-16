@@ -380,7 +380,17 @@ class CoreSynthesisPipeline(
     ): AnnotationTrajectoryResult = withContext(Dispatchers.Default) {
         val t0 = System.currentTimeMillis()
         val nIn = req.tractFrames19.size
-        require(nIn >= 1 && req.f0Hz.size == nIn && req.pressurePa.size == nIn) {
+        val maxFrames = 60 * req.stepHz
+        if (nIn < 1) {
+            throw IllegalArgumentException("协同构音控制轨为空（0 帧），请先编译有效文本或选择非空音段后重试")
+        }
+        if (nIn > maxFrames) {
+            val durS = String.format(java.util.Locale.US, "%.1f", nIn.toDouble() / req.stepHz.toDouble())
+            throw IllegalArgumentException(
+                "单次协同构音请求超出 60 秒单窗上限（当前 $nIn 帧 @ ${req.stepHz} Hz，约 $durS 秒；上限 $maxFrames 帧）。请缩短片段、在时间轴框选 60 秒以内范围，或由工作台自动分段合成。",
+            )
+        }
+        require(req.f0Hz.size == nIn && req.pressurePa.size == nIn) {
             "tract_frames / f0_hz / pressure_pa 长度必须一致 ($nIn, ${req.f0Hz.size}, ${req.pressurePa.size})"
         }
         val indices17 = intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18)
