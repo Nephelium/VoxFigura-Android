@@ -70,6 +70,11 @@ data class HistoricalSchemeInfo(
     val shortLabel: String,
     val storageKind: String,
     val description: String,
+    val epistemicTier: String = "academic",
+    val derivationMode: String = "source-table",
+    val hiddenByDefault: Boolean = false,
+    val epistemicBadge: String = "",
+    val disclaimer: String = "",
 )
 
 @Serializable
@@ -353,7 +358,16 @@ class QuickJsG2pEngine(private val context: Context) {
                     },
                     listHistorical() {
                         return JSON.stringify(VoxG2pCore.g2p.HISTORICAL_CHINESE_SCHEMES.map(s => ({
-                            id: s.id, name: s.name, shortLabel: s.shortLabel, storageKind: s.storageKind, description: s.description
+                            id: s.id,
+                            name: s.name,
+                            shortLabel: s.shortLabel,
+                            storageKind: s.storageKind,
+                            description: s.description,
+                            epistemicTier: s.epistemicTier || 'academic',
+                            derivationMode: s.derivationMode || 'source-table',
+                            hiddenByDefault: Boolean(s.hiddenByDefault),
+                            epistemicBadge: s.epistemicBadge || '',
+                            disclaimer: s.disclaimer || ''
                         })));
                     },
                     async lookupDialect(dialectId, hanText) {

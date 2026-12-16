@@ -1,7 +1,7 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "88afaa9dd1c7a9953dd130b999d5c617e9bfcb4e",
-  "upstream_dirty": false,
+  "upstream_commit": "1c1e9bdb713353afcba7e33c9277ecacbc21d3aa",
+  "upstream_dirty": true,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
     "https://nephelium.github.io/VoxFigura/app/"
@@ -805,13 +805,13 @@
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/manifest.json",
-      "upstream_sha256": "5a8a0d191357a2d341830b4adfb3c87043bea4d87342fff7c546702842875a79",
-      "upstream_bytes": 6282,
+      "upstream_sha256": "8c558fc8bc61fbece2f2d94990a4fd43e3f3366c49b0a884c7087086375fd5ce",
+      "upstream_bytes": 6465,
       "target_rel": "dicts/mc-qieyun-v1/manifest.json",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 6282,
-      "target_sha256": "5a8a0d191357a2d341830b4adfb3c87043bea4d87342fff7c546702842875a79"
+      "target_bytes": 6465,
+      "target_sha256": "8c558fc8bc61fbece2f2d94990a4fd43e3f3366c49b0a884c7087086375fd5ce"
     },
     {
       "id": "dicts/mc-qieyun-v1/positions.tsv.vfgz",
@@ -968,6 +968,19 @@
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
       "target_bytes": 16300,
       "target_sha256": "13bb28547832cc86da3acecbe51abbe2b6c6ca1cc66bd2b536dff40a5ab89854"
+    },
+    {
+      "id": "dicts/mc-qieyun-v1/schemes/yec-en-hua.tsv.vfgz",
+      "category": "dictionary",
+      "tier": "bundled",
+      "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/schemes/yec-en-hua.tsv.gz",
+      "upstream_sha256": "533cd259fbdefbb0e3c0defc420a31825a83aed25289974b5805ea3a70539c38",
+      "upstream_bytes": 14171,
+      "target_rel": "dicts/mc-qieyun-v1/schemes/yec-en-hua.tsv.vfgz",
+      "compress_gz": false,
+      "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
+      "target_bytes": 14171,
+      "target_sha256": "533cd259fbdefbb0e3c0defc420a31825a83aed25289974b5805ea3a70539c38"
     },
     {
       "id": "dicts/mc-qieyun-v1/schemes/zhengzhang.tsv.vfgz",
@@ -1169,13 +1182,13 @@
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
-      "upstream_sha256": "eefc5d47b50d74d569249376404271245cfc3098121890eb3b0022ce5741015a",
-      "upstream_bytes": 221560,
+      "upstream_sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec",
+      "upstream_bytes": 106561,
       "target_rel": "acoustic/canonical-m33-poses-narrow.json",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 221560,
-      "target_sha256": "eefc5d47b50d74d569249376404271245cfc3098121890eb3b0022ce5741015a"
+      "target_bytes": 106561,
+      "target_sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec"
     },
     {
       "id": "acoustic/ref-dynamic-m33-bank.json.vfgz",
@@ -1221,39 +1234,39 @@
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/default-ipa-poses.vfpack",
-      "upstream_sha256": "f7b1a74158f2175165dfef8f1463356c027bd74a0519e84c1e88fc092d7e55c4",
-      "upstream_bytes": 29777,
+      "upstream_sha256": "7c6a07151469330467f4ece857f848d5d62a201e4ee2f671480d55e8813dd1db",
+      "upstream_bytes": 29734,
       "target_rel": "acoustic/default-ipa-poses.vfpack",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 29777,
-      "target_sha256": "f7b1a74158f2175165dfef8f1463356c027bd74a0519e84c1e88fc092d7e55c4"
+      "target_bytes": 29734,
+      "target_sha256": "7c6a07151469330467f4ece857f848d5d62a201e4ee2f671480d55e8813dd1db"
     },
     {
       "id": "acoustic/synthesis-preview-embedding.f32",
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/synthesis-preview-embedding.f32",
-      "upstream_sha256": "cfac2242e9237ec1df8d059afbb25727388b627bbb530fe157445d768c35dcc8",
+      "upstream_sha256": "dd8f6a8340649a50c5d941e7f8d9d860c74ef8e557f67b005154ed1d122b0b19",
       "upstream_bytes": 2048,
       "target_rel": "acoustic/synthesis-preview-embedding.f32",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
       "target_bytes": 2048,
-      "target_sha256": "cfac2242e9237ec1df8d059afbb25727388b627bbb530fe157445d768c35dcc8"
+      "target_sha256": "dd8f6a8340649a50c5d941e7f8d9d860c74ef8e557f67b005154ed1d122b0b19"
     },
     {
       "id": "acoustic/synthesis-female-embedding.f32",
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/synthesis-female-embedding.f32",
-      "upstream_sha256": "85534d5ced0c0b5d6cd475f0aedd8d12d4d3356187f60dc8d076ad83b7b0bda2",
+      "upstream_sha256": "752668f1288745244f6628fa11f76e422e0d2c21a6fff483235d256fc32a6829",
       "upstream_bytes": 2048,
       "target_rel": "acoustic/synthesis-female-embedding.f32",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
       "target_bytes": 2048,
-      "target_sha256": "85534d5ced0c0b5d6cd475f0aedd8d12d4d3356187f60dc8d076ad83b7b0bda2"
+      "target_sha256": "752668f1288745244f6628fa11f76e422e0d2c21a6fff483235d256fc32a6829"
     },
     {
       "id": "acoustic/ipa-recorded-poses.json",
@@ -1429,13 +1442,13 @@
       "category": "anatomy",
       "tier": "bundled",
       "upstream_rel": "engine/dense_channel.py!metadata(W02)",
-      "upstream_sha256": "a0844fc310c78f96fa43b6fd1814c703662a5023770bec52ed97885b853c5975",
-      "upstream_bytes": 119725,
+      "upstream_sha256": "9f959ac752247042c3167902d21bd2412747081b13f11db3389c904fb54bc2d8",
+      "upstream_bytes": 119540,
       "target_rel": "anatomy/meta_W02.json",
       "compress_gz": false,
       "license": "GPL-3.0-or-later (VTL 2.4)",
-      "target_bytes": 119725,
-      "target_sha256": "a0844fc310c78f96fa43b6fd1814c703662a5023770bec52ed97885b853c5975"
+      "target_bytes": 119540,
+      "target_sha256": "9f959ac752247042c3167902d21bd2412747081b13f11db3389c904fb54bc2d8"
     },
     {
       "id": "models/swift-f0.onnx",
@@ -1861,9 +1874,9 @@
       "tier": "ondemand:ipa-recordings",
       "official_name": "IPA Reference Evidence Pack",
       "zh_name": "国际音标实录与参考轨迹扩展包",
-      "bytes": 2043761,
-      "sha256": "e192093ec3003d239a5ec5609ce91da475e145fd876491ad2eae0723ae91a254",
-      "mirror_rel": "browser-models/ipa-reference-evidence-e192093ec3003d23.vfpack",
+      "bytes": 2043754,
+      "sha256": "a6d5c7a90613bd6de6eadaff476b44206bc58fce3eb3fbcf84cc10557a2ccd96",
+      "mirror_rel": "browser-models/ipa-reference-evidence-a6d5c7a90613bd6d.vfpack",
       "upstream_bundle_rel": "assets/web-synthesis/ipa-reference-evidence.vfpack",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Author Recordings (Non-Commercial / Attribution)"
@@ -1873,8 +1886,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 342077,
-      "target_sha256": "1c9cfa1e3cee5224b2a66dde3e9c9724d52c474f0388a170b2f6007c151c3268",
+      "target_bytes": 344529,
+      "target_sha256": "36d68597f589e307e1e71b8cb140162d35ec134949035e750b3b2bdf63800f44",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2182,9 +2195,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 78657,
-    "manifest_sha256": "d2f8600ad825b63f11f571619bb3e3a259fc46667f43de9a688e192d6c4f36fb",
+    "manifest_sha256": "ed343c0a4202b43463e80f51c785571187504b47f346389b31d9364d4fd6cec6",
     "file_count": 467,
-    "total_bytes": 36148294
+    "total_bytes": 36721956
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

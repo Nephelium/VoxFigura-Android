@@ -522,6 +522,11 @@ class McpDictBridgeTest {
                 it.jsonObject["word"]!!.jsonPrimitive.content to it.jsonObject
             }
             assertEquals("ɕiwi˧˥", wordsLr["水"]!!["ipa"]!!.jsonPrimitive.content)
+
+            val gyUntSlots = McpDictNormalizer.GY_PACKED_SLOTS.filter { it.slot in 14..16 }.associate { it.slot to it.name }
+            assertEquals("廣韻字表 · unt（2026 切韻擬音 RTR）", gyUntSlots[14])
+            assertEquals("廣韻字表 · unt（2026 切韻擬音 ATR）", gyUntSlots[15])
+            assertEquals("廣韻字表 · unt（2023 切韻通俗擬音）", gyUntSlots[16])
         } finally {
             bridge.unmount(deleteCache = true)
             bridge.close()

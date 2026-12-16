@@ -209,4 +209,67 @@ class IpaPhonetics32Test {
         assertEquals("ç", IpaPhonetics32.canonicalizeIpaLookup("ç\u1dc8"))
         assertEquals("a", IpaPhonetics32.cleanM33LookupKey("a\u1dc4"))
     }
+
+    @Test
+    fun fricativizedVowelsDoublyArticulatedAndBreathyNasalRulesMatchUpstream() {
+        val fvTie = IpaPhonetics32.parseFricativizedVowel("i\u0361ʝ")
+        assertTrue(fvTie != null)
+        assertEquals("i", fvTie!!.vowelPart)
+        assertEquals("ʝ", fvTie.fricativePart)
+        assertEquals(0.48f, fvTie.fricWeight, 1e-6f)
+
+        val fvSup1 = IpaPhonetics32.parseFricativizedVowel("iᶽ")
+        assertTrue(fvSup1 != null)
+        assertEquals("i", fvSup1!!.vowelPart)
+        assertEquals("ʑ", fvSup1.fricativePart)
+        assertEquals(0.40f, fvSup1.fricWeight, 1e-6f)
+
+        val fvSup2 = IpaPhonetics32.parseFricativizedVowel("uᵛ")
+        assertTrue(fvSup2 != null)
+        assertEquals("u", fvSup2!!.vowelPart)
+        assertEquals("v", fvSup2.fricativePart)
+        assertEquals(0.40f, fvSup2.fricWeight, 1e-6f)
+
+        assertTrue(IpaPhonetics32.parseFricativizedVowel("tᶨ") == null)
+
+        val (fvFeat, fvOk) = IpaPhonetics32.ipaToPhonFeatures32Checked("iᶽ")
+        assertTrue(fvOk)
+        assertEquals(1f, fvFeat[1], 1e-5f) // is_vowel
+        assertTrue("Expected manner_fric >= 0.45, got ${fvFeat[11]}", fvFeat[11] >= 0.45f)
+        assertTrue("Expected manner_sibilant >= 0.55, got ${fvFeat[23]}", fvFeat[23] >= 0.55f)
+        assertTrue("Expected place_palatal >= 0.65, got ${fvFeat[7]}", fvFeat[7] >= 0.65f)
+
+        val fvMask = IpaPhonetics32.computeM33OrganMask20("iᶽ")
+        assertTrue("Expected iᶽ palatal/tongue-blade mask >= 0.70", fvMask[8] >= 0.70f && fvMask[12] >= 0.70f)
+        val kpMask = IpaPhonetics32.computeM33OrganMask20("k\u0361p")
+        val kMask = IpaPhonetics32.computeM33OrganMask20("k")
+        val pMask = IpaPhonetics32.computeM33OrganMask20("p")
+        assertTrue(
+            "Expected k͡p mask to cover both labial closure (LD) and velar body (TCX/TCY)",
+            kpMask[5] >= 0.95f && kpMask[8] >= 0.95f && kpMask[9] >= 0.95f,
+        )
+        for (idx in 0 until 20) {
+            assertEquals("Expected k͡p organ mask[$idx] == max(k, p)", maxOf(kMask[idx], pMask[idx]), kpMask[idx], 1e-6f)
+        }
+
+        assertTrue("χ" in IpaPhonetics32.FORCE_REF_USE_CANONICAL_POSE)
+        assertTrue("cʰ" in IpaPhonetics32.FORCE_REF_USE_CANONICAL_POSE)
+        assertFalse("q" in IpaPhonetics32.COLLISION_FORCE_REF_DYN)
+        assertFalse("c" in IpaPhonetics32.COLLISION_FORCE_REF_DYN)
+        assertFalse("m\u0325" in IpaPhonetics32.COLLISION_FORCE_REF_DYN)
+
+        val neutral = M33Contract.M33_NEUTRAL.copyOf()
+        val breathyO = IpaPhonetics32.applyDiacriticsToPhys33(neutral, "o\u0324")
+        assertTrue("Expected rounded breathy o̤ PR >= 1060, got ${breathyO[20]}", breathyO[20] >= 1060f)
+        assertTrue("Expected rounded breathy o̤ CA >= 0.095, got ${breathyO[23]}", breathyO[23] >= 0.095f)
+        assertTrue("Expected rounded breathy o̤ RA <= 0.36, got ${breathyO[25]}", breathyO[25] <= 0.36f)
+        assertTrue("Expected rounded breathy o̤ ASP_G >= 0.68, got ${breathyO[30]}", breathyO[30] >= 0.68f)
+
+        val voicelessM = IpaPhonetics32.applyDiacriticsToPhys33(neutral, "m\u0325")
+        assertTrue("Expected voiceless nasal m̥ VS >= 0.82, got ${voicelessM[6]}", voicelessM[6] >= 0.82f)
+        assertTrue("Expected voiceless nasal m̥ VO >= 0.85, got ${voicelessM[7]}", voicelessM[7] >= 0.85f)
+        assertTrue("Expected voiceless nasal m̥ PR >= 1060, got ${voicelessM[20]}", voicelessM[20] >= 1060f)
+        assertEquals(-0.06f, voicelessM[25], 1e-5f)
+        assertTrue("Expected voiceless nasal m̥ ASP_G >= 0.72, got ${voicelessM[30]}", voicelessM[30] >= 0.72f)
+    }
 }

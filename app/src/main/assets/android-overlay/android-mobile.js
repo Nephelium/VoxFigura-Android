@@ -92,6 +92,7 @@
   };
 
   var artworkNodeCache = Object.create(null);
+  var lastArtworkCacheSig = '';
   var lastToolbarArtSig = '';
   var appShellObserverBound = false;
 
@@ -123,7 +124,12 @@
   }
 
   function refreshArtworkCache() {
+    var root = document.documentElement;
     var btns = document.querySelectorAll('.actbar-nav .act-btn, .work-header .workspace-tabs button');
+    var hasUndo = Boolean(document.querySelector('.header-tools > button[aria-label="撤销"] .nav-art'));
+    var sig = (root.getAttribute('data-style') || '') + '|' + (root.getAttribute('data-theme') || '') + '|' + btns.length + '|' + (hasUndo ? '1' : '0');
+    if (sig === lastArtworkCacheSig && artworkNodeCache.main) return;
+    lastArtworkCacheSig = sig;
     btns.forEach(function (btn) {
       var navId = matchNavId(btn);
       if (!navId) return;
@@ -365,11 +371,19 @@
     document.querySelectorAll('[data-vf-orient]').forEach(function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-vf-orient') === mode);
     });
+    var activeTemp = Boolean(currentProfile && currentProfile.tempOrientation === 'landscape');
+    document.querySelectorAll('.vf-temp-ls-btn').forEach(function (btn) {
+      var enterLbl = btn.getAttribute('data-vf-enter-label') || '横屏';
+      setTextIfChanged(btn, activeTemp ? '退出横屏' : enterLbl);
+    });
     var summaryEl = document.getElementById('vf-orient-summary');
     if (summaryEl && currentProfile) {
       var formLabel = currentProfile.formFactor === 'tablet' ? '平板' : '手机';
       var tierMap = { compact: '紧凑屏', standard: '标准屏', large: '大屏' };
-      summaryEl.textContent = formLabel + ' · ' + currentProfile.windowWidthDp + '×' + currentProfile.windowHeightDp + ' dp · ' + (tierMap[currentProfile.sizeTier] || '');
+      setTextIfChanged(
+        summaryEl,
+        formLabel + ' · ' + currentProfile.windowWidthDp + '×' + currentProfile.windowHeightDp + ' dp · ' + (tierMap[currentProfile.sizeTier] || '')
+      );
     }
   }
 
@@ -476,17 +490,27 @@
   }
 
   function findVisibleLocalHistoryButtons() {
-    function pickFirst(selector) {
+    var UNDO_PREFIX_RE = /^(?:撤销|undo\b)/i;
+    var REDO_PREFIX_RE = /^(?:重做|redo\b)/i;
+    var MODAL_SEL = '.export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, dialog[open]';
+    function matchesPrefix(btn, re) {
+      var aria = (btn.getAttribute('aria-label') || '').trim();
+      var title = (btn.getAttribute('title') || '').trim();
+      var text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      return (aria && re.test(aria)) || (title && re.test(title)) || (text && re.test(text));
+    }
+    function pickFirst(selector, re) {
       var list = document.querySelectorAll(selector);
       for (var i = 0; i < list.length; i++) {
         var btn = list[i];
-        if (!btn || btn.closest('.work-header') || btn.closest('#vf-top-local-history')) continue;
-        if (btn.offsetParent !== null) return btn;
+        if (!btn || btn.closest('.work-header') || btn.closest('#vf-top-local-history') || btn.closest(MODAL_SEL)) continue;
+        if (btn.offsetParent === null) continue;
+        if (matchesPrefix(btn, re)) return btn;
       }
       return null;
     }
-    var undoBtn = pickFirst('button[aria-label*="撤销"], button[title*="撤销"], button[aria-label*="Undo"], button[title*="Undo"]');
-    var redoBtn = pickFirst('button[aria-label*="重做"], button[title*="重做"], button[aria-label*="Redo"], button[title*="Redo"]');
+    var undoBtn = pickFirst('button[aria-label], button[title], button', UNDO_PREFIX_RE);
+    var redoBtn = pickFirst('button[aria-label], button[title], button', REDO_PREFIX_RE);
     return { undo: undoBtn, redo: redoBtn };
   }
 
@@ -572,8 +596,10 @@
     var hasLocal = Boolean(local.undo || local.redo);
     document.documentElement.classList.toggle('vf-use-local-undo', hasLocal);
     if (hasLocal) {
-      if (proxyUndo) proxyUndo.disabled = !(local.undo && !local.undo.disabled);
-      if (proxyRedo) proxyRedo.disabled = !(local.redo && !local.redo.disabled);
+      var nextUndoDis = !(local.undo && !local.undo.disabled);
+      var nextRedoDis = !(local.redo && !local.redo.disabled);
+      if (proxyUndo && proxyUndo.disabled !== nextUndoDis) proxyUndo.disabled = nextUndoDis;
+      if (proxyRedo && proxyRedo.disabled !== nextRedoDis) proxyRedo.disabled = nextRedoDis;
     }
   }
 
@@ -606,9 +632,16 @@
     }
   }
 
+  function hasOpenTimelineDismissiblePopover() {
+    return Boolean(document.querySelector(
+      '.rt-phone-popover, .rt-phone-ctx, .rt-reading-menu, #vcSelectMenu, .rm-dict-popover, .rm-syntax-popover, .send-audio-popover, .look-menu, .help-menu, .equalize-popover, .phoneme-batch-popover'
+    ));
+  }
+
   function fitTimelineTracksToViewport(rtShell, passCount) {
     var root = document.documentElement;
     if (!rtShell || !root.classList.contains('vf-android-phone')) return;
+    if (root.classList.contains('vf-ime-open') || hasOpenTimelineDismissiblePopover()) return;
     if (rtShell.dataset.vfRtUserResized === '1') return;
     if (rtShell.querySelector('.rt-hdr-f0 .rt-hdr-toggle[aria-expanded="true"], .rt-hdr-phon .rt-hdr-toggle[aria-expanded="true"], .rt-hdr-ps .rt-hdr-toggle[aria-expanded="true"]')) {
       return;
@@ -821,18 +854,25 @@
         rtShell.dataset.vfRtUserResized = '1';
       }, true);
       if (bodyScroll && typeof ResizeObserver !== 'undefined') {
+        var lastObservedH = Math.floor(bodyScroll.clientHeight || 0);
         var rtObs = new ResizeObserver(function () {
+          var root = document.documentElement;
+          if (root.classList.contains('vf-ime-open') || hasOpenTimelineDismissiblePopover()) return;
+          var curH = Math.floor(bodyScroll.clientHeight || 0);
+          if (curH < 100 || Math.abs(curH - lastObservedH) < 8) return;
+          lastObservedH = curH;
           scheduleTimelineAutofill(rtShell, false);
         });
         rtObs.observe(bodyScroll);
       }
       window.setTimeout(function () {
-        scheduleTimelineAutofill(rtShell, false);
+        if (!document.documentElement.classList.contains('vf-ime-open') && !hasOpenTimelineDismissiblePopover()) {
+          scheduleTimelineAutofill(rtShell, false);
+        }
       }, 120);
     }
     attachTimelineTouchController(rtShell);
     syncTimelineArmChip(rtShell);
-    scheduleTimelineAutofill(rtShell, false);
   }
 
   function syncTimelineArmChip(rtShell) {
@@ -1209,17 +1249,17 @@
       if (dockBar) {
         var symBtn = dockBar.querySelector('.vf-ipa-dock-sym');
         if (symBtn) {
-          symBtn.textContent = sym ? ('[' + sym + '] ' + (zh || '查看构音')) : '点击音标播放或查看详情';
+          setTextIfChanged(symBtn, sym ? ('[' + sym + '] ' + (zh || '查看构音')) : '点击音标播放或查看详情');
         }
         var dBtn = dockBar.querySelector('[data-vf-ipa-act="detail"]');
         var wBtn = dockBar.querySelector('[data-vf-ipa-act="wave"]');
         if (dBtn) {
           dBtn.classList.toggle('active', state === 'detail');
-          dBtn.textContent = state === 'detail' ? '详情 ▾' : '声道·详情 ▴';
+          setTextIfChanged(dBtn, state === 'detail' ? '详情 ▾' : '声道·详情 ▴');
         }
         if (wBtn) {
           wBtn.classList.toggle('active', state === 'wave');
-          wBtn.textContent = state === 'wave' ? '波形 ▾' : '波形·下载 ▴';
+          setTextIfChanged(wBtn, state === 'wave' ? '波形 ▾' : '波形·下载 ▴');
         }
       }
 
@@ -1227,7 +1267,7 @@
       if (sheetHdr) {
         var titleEl = sheetHdr.querySelector('.vf-ipa-sheet-title');
         if (titleEl) {
-          titleEl.textContent = sym ? ('[' + sym + '] ' + (zh || '构音细节与 2D 声道')) : '构音细节与 2D 声道';
+          setTextIfChanged(titleEl, sym ? ('[' + sym + '] ' + (zh || '构音细节与 2D 声道')) : '构音细节与 2D 声道');
         }
       }
     }
@@ -1408,7 +1448,7 @@
           var isLandscape = isPhone && root.classList.contains('vf-orient-landscape');
           if (!isPortrait && !isLandscape) return;
 
-          var srcBtn = t.closest('.pd-library .pd-source');
+          var srcBtn = t.closest('.pd-library .pd-source, .pd-library .pd-exp-hint button');
           if (srcBtn && !t.closest('.pd-pin-toggle')) {
             if (isPortrait) {
               setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
@@ -1888,10 +1928,16 @@
     if (scroller && scroller.dataset.vfArrTouchBound !== '1') {
       scroller.dataset.vfArrTouchBound = '1';
 
-      var tapState = null;
-      var pinch = null;
-      var waitAllUp = false;
-      var pinchCooldownUntil = 0;
+      var arrState = window.__VF_ARR_TOUCH_STATE__ || (window.__VF_ARR_TOUCH_STATE__ = {
+        tapState: null,
+        pinch: null,
+        waitAllUp: false,
+        pinchCooldownUntil: 0,
+        arrWs: null,
+        syncTouchUi: null
+      });
+      arrState.arrWs = arrWs;
+      arrState.syncTouchUi = syncTouchUi;
       var firstTouchTarget = null;
       var firstPointerId = null;
 
@@ -1912,18 +1958,20 @@
       // 2-finger pinch + 2-finger pan engine (dedicated capture + passive:false)
       scroller.addEventListener('touchstart', function (e) {
         if (!currentProfile || currentProfile.formFactor !== 'phone') return;
+        arrState.arrWs = arrWs;
+        arrState.syncTouchUi = syncTouchUi;
         if (e.touches.length === 1) {
           firstTouchTarget = e.target;
         } else if (e.touches.length >= 2) {
           e.preventDefault();
-          tapState = null;
+          arrState.tapState = null;
           cancelFingerOne();
-          waitAllUp = false;
+          arrState.waitAllUp = false;
           var t0 = e.touches[0];
           var t1 = e.touches[1];
           var dx = t1.clientX - t0.clientX;
           var dy = t1.clientY - t0.clientY;
-          pinch = {
+          arrState.pinch = {
             startDist: Math.hypot(dx, dy),
             prevDist: Math.hypot(dx, dy),
             prevMidX: (t0.clientX + t1.clientX) * 0.5,
@@ -1936,10 +1984,11 @@
 
       scroller.addEventListener('touchmove', function (e) {
         if (!currentProfile || currentProfile.formFactor !== 'phone') return;
-        if (waitAllUp && e.touches.length === 1) {
+        if (arrState.waitAllUp && e.touches.length === 1) {
           e.preventDefault();
           return;
         }
+        var pinch = arrState.pinch;
         if (pinch && e.touches.length >= 2) {
           e.preventDefault();
           var t0 = e.touches[0];
@@ -1992,16 +2041,16 @@
       }, { capture: true, passive: false });
 
       function finishPinchTouches(e) {
-        if (pinch && e.touches.length === 1) {
-          pinch = null;
-          waitAllUp = true;
-          pinchCooldownUntil = performance.now() + 180;
+        if (arrState.pinch && e.touches.length === 1) {
+          arrState.pinch = null;
+          arrState.waitAllUp = true;
+          arrState.pinchCooldownUntil = performance.now() + 180;
         } else if (e.touches.length === 0) {
-          if (pinch || waitAllUp) {
-            pinchCooldownUntil = performance.now() + 180;
+          if (arrState.pinch || arrState.waitAllUp) {
+            arrState.pinchCooldownUntil = performance.now() + 180;
           }
-          pinch = null;
-          waitAllUp = false;
+          arrState.pinch = null;
+          arrState.waitAllUp = false;
           firstTouchTarget = null;
           firstPointerId = null;
         }
@@ -2016,10 +2065,12 @@
         var t = e.target;
         if (!t || !t.closest) return;
 
+        arrState.arrWs = arrWs;
+        arrState.syncTouchUi = syncTouchUi;
         firstTouchTarget = t;
         firstPointerId = e.pointerId;
 
-        if (pinch || waitAllUp || performance.now() < pinchCooldownUntil || !e.isPrimary) {
+        if (arrState.pinch || arrState.waitAllUp || performance.now() < arrState.pinchCooldownUntil || !e.isPrimary) {
           e.preventDefault();
           e.stopImmediatePropagation();
           return;
@@ -2037,7 +2088,7 @@
           if (armed && noteEl && noteEl.classList.contains('current')) {
             // Track clean 2nd tap on armed note so pointerup opens .voice-popup cleanly if zero drag
             if (!handleEl) {
-              tapState = {
+              arrState.tapState = {
                 pointerId: e.pointerId,
                 startX: e.clientX,
                 startY: e.clientY,
@@ -2052,7 +2103,7 @@
           // Pass interactive word/phone taps & corner buttons
           if (wordOrPhone || t.closest('.corner-tools button')) return;
           e.stopPropagation();
-          tapState = {
+          arrState.tapState = {
             pointerId: e.pointerId,
             startX: e.clientX,
             startY: e.clientY,
@@ -2069,66 +2120,74 @@
         }
       }, true);
 
-      window.addEventListener('pointermove', function (e) {
-        if (!tapState || e.pointerId !== tapState.pointerId) return;
-        if (Math.hypot(e.clientX - tapState.startX, e.clientY - tapState.startY) > 8) {
-          tapState.moved = true;
-        }
-      }, true);
+      if (!window.__VF_ARR_GLOBAL_GUARD__) {
+        window.__VF_ARR_GLOBAL_GUARD__ = true;
 
-      window.addEventListener('pointercancel', function () {
-        tapState = null;
-      }, true);
-
-      window.addEventListener('pointerup', function (e) {
-        if (!tapState || e.pointerId !== tapState.pointerId) return;
-        var st = tapState;
-        tapState = null;
-        if (pinch || waitAllUp || performance.now() < pinchCooldownUntil) return;
-        if (st.moved || Date.now() - st.startTime >= 350) return;
-
-        if (st.kind === 'arm-note' && st.target && st.target.isConnected) {
-          window.__VF_SYNTH_PTR__ = true;
-          try {
-            st.target.dispatchEvent(new PointerEvent('pointerdown', {
-              bubbles: true, cancelable: true, button: 0, pointerId: 99, pointerType: 'mouse',
-              clientX: st.startX, clientY: st.startY
-            }));
-            st.target.dispatchEvent(new PointerEvent('pointercancel', {
-              bubbles: true, cancelable: true, pointerId: 99, pointerType: 'mouse',
-              clientX: st.startX, clientY: st.startY
-            }));
-          } finally {
-            window.__VF_SYNTH_PTR__ = false;
+        window.addEventListener('pointermove', function (e) {
+          var ts = arrState.tapState;
+          if (!ts || e.pointerId !== ts.pointerId) return;
+          if (Math.hypot(e.clientX - ts.startX, e.clientY - ts.startY) > 8) {
+            ts.moved = true;
           }
-          arrWs.setAttribute('data-vf-arr-armed', '1');
-          window.requestAnimationFrame(syncTouchUi);
-        } else if (st.kind === 'armed-note' && st.target && st.target.isConnected) {
-          var armedTarget = st.target;
-          window.requestAnimationFrame(function () {
-            if (!arrWs.querySelector('.voice-popup') && armedTarget.isConnected) {
-              armedTarget.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        }, true);
+
+        window.addEventListener('pointercancel', function () {
+          arrState.tapState = null;
+        }, true);
+
+        window.addEventListener('pointerup', function (e) {
+          var st = arrState.tapState;
+          if (!st || e.pointerId !== st.pointerId) return;
+          arrState.tapState = null;
+          if (arrState.pinch || arrState.waitAllUp || performance.now() < arrState.pinchCooldownUntil) return;
+          if (st.moved || Date.now() - st.startTime >= 350) return;
+          var activeWs = arrState.arrWs;
+          var activeSync = arrState.syncTouchUi;
+          if (!activeWs || !activeWs.isConnected) return;
+
+          if (st.kind === 'arm-note' && st.target && st.target.isConnected) {
+            window.__VF_SYNTH_PTR__ = true;
+            try {
+              st.target.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true, cancelable: true, button: 0, pointerId: 99, pointerType: 'mouse',
+                clientX: st.startX, clientY: st.startY
+              }));
+              st.target.dispatchEvent(new PointerEvent('pointercancel', {
+                bubbles: true, cancelable: true, pointerId: 99, pointerType: 'mouse',
+                clientX: st.startX, clientY: st.startY
+              }));
+            } finally {
+              window.__VF_SYNTH_PTR__ = false;
             }
-          });
-        } else if (st.kind === 'ruler' && st.target && st.target.isConnected) {
-          window.__VF_SYNTH_PTR__ = true;
-          try {
-            st.target.dispatchEvent(new PointerEvent('pointerdown', {
-              bubbles: true, cancelable: true, button: 0, pointerId: 99, pointerType: 'mouse',
-              clientX: st.startX, clientY: st.startY
-            }));
-            st.target.dispatchEvent(new PointerEvent('pointerup', {
-              bubbles: true, cancelable: true, button: 0, pointerId: 99, pointerType: 'mouse',
-              clientX: st.startX, clientY: st.startY
-            }));
-          } finally {
-            window.__VF_SYNTH_PTR__ = false;
+            activeWs.setAttribute('data-vf-arr-armed', '1');
+            if (activeSync) window.requestAnimationFrame(activeSync);
+          } else if (st.kind === 'armed-note' && st.target && st.target.isConnected) {
+            var armedTarget = st.target;
+            window.requestAnimationFrame(function () {
+              if (!activeWs.querySelector('.voice-popup') && armedTarget.isConnected) {
+                armedTarget.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+              }
+            });
+          } else if (st.kind === 'ruler' && st.target && st.target.isConnected) {
+            window.__VF_SYNTH_PTR__ = true;
+            try {
+              st.target.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true, cancelable: true, button: 0, pointerId: 99, pointerType: 'mouse',
+                clientX: st.startX, clientY: st.startY
+              }));
+              st.target.dispatchEvent(new PointerEvent('pointerup', {
+                bubbles: true, cancelable: true, button: 0, pointerId: 99, pointerType: 'mouse',
+                clientX: st.startX, clientY: st.startY
+              }));
+            } finally {
+              window.__VF_SYNTH_PTR__ = false;
+            }
+          } else if (st.kind === 'grid') {
+            activeWs.setAttribute('data-vf-arr-armed', '0');
+            if (activeSync) activeSync();
           }
-        } else if (st.kind === 'grid') {
-          arrWs.setAttribute('data-vf-arr-armed', '0');
-          syncTouchUi();
-        }
-      }, true);
+        }, true);
+      }
 
       scroller.addEventListener('click', function (e) {
         if (!currentProfile || currentProfile.formFactor !== 'phone') return;
@@ -2410,10 +2469,14 @@
   }
 
   function appendTempLandscapeButton(container, enterLabel) {
-    var btn = el('button', { type: 'button', className: 'vf-temp-ls-btn vf-phone-only' });
+    var btn = el('button', {
+      type: 'button',
+      className: 'vf-temp-ls-btn vf-phone-only',
+      'data-vf-enter-label': enterLabel
+    });
     function syncLbl() {
       var activeTemp = currentProfile && currentProfile.tempOrientation === 'landscape';
-      btn.textContent = activeTemp ? '退出横屏' : enterLabel;
+      setTextIfChanged(btn, activeTemp ? '退出横屏' : enterLabel);
     }
     syncLbl();
     btn.addEventListener('click', function () {
@@ -2486,6 +2549,17 @@
         label.indexOf('缩放') !== -1
       ) {
         row.classList.add('vf-desktop-only-setting');
+      }
+      if (label.indexOf('应用更新下载源') !== -1) {
+        var webSel = row.querySelector('[aria-label="应用更新下载源"], .vc-sel');
+        if (webSel) webSel.classList.add('vf-android-hidden-web-update-source');
+        var descEl = row.querySelector('.setting-desc');
+        if (descEl) {
+          setTextIfChanged(
+            descEl,
+            'Android 端更新下载源（自动双源 / 官方服务器国内推荐 / GitHub 海外或代理）请在右侧「检查更新」原生更新面板中切换，国内直连异常时可一键切回官方服务器。'
+          );
+        }
       }
     });
     fullPane.querySelectorAll('.panel').forEach(function (p) {
@@ -2580,108 +2654,6 @@
     syncTopBarHistoryProxy();
   }
 
-  function findVisibleLocalHistoryButtons() {
-    function pickFirst(selector) {
-      var list = document.querySelectorAll(selector);
-      for (var i = 0; i < list.length; i++) {
-        var btn = list[i];
-        if (!btn || btn.closest('.work-header') || btn.closest('#vf-top-local-history')) continue;
-        if (btn.offsetParent !== null) return btn;
-      }
-      return null;
-    }
-    var undoBtn = pickFirst('button[aria-label*="撤销"], button[title*="撤销"], button[aria-label*="Undo"], button[title*="Undo"]');
-    var redoBtn = pickFirst('button[aria-label*="重做"], button[title*="重做"], button[aria-label*="Redo"], button[title*="Redo"]');
-    return { undo: undoBtn, redo: redoBtn };
-  }
-
-  function syncTopBarHistoryButtonArt(btn, artKey) {
-    if (!btn) return;
-    var hasNative = Boolean(artworkNodeCache[artKey]);
-    if (!btn.firstElementChild || (hasNative && btn.dataset.vfNativeArt !== '1')) {
-      btn.innerHTML = '';
-      btn.appendChild(resolveNavArtNode(artKey));
-      if (hasNative) btn.dataset.vfNativeArt = '1';
-    }
-  }
-
-  function triggerHistoryAction(kind) {
-    var isRedo = kind === 'redo';
-    var found = findVisibleLocalHistoryButtons();
-    var localBtn = isRedo ? found.redo : found.undo;
-    if (localBtn && !localBtn.disabled) {
-      localBtn.click();
-      window.setTimeout(scheduleSync, 40);
-      return;
-    }
-    var nativeSel = isRedo
-      ? '.work-header .header-tools > button[aria-label="重做"]'
-      : '.work-header .header-tools > button[aria-label="撤销"]';
-    var nativeBtn = document.querySelector(nativeSel);
-    if (nativeBtn && !nativeBtn.disabled) {
-      nativeBtn.click();
-      window.setTimeout(scheduleSync, 40);
-      return;
-    }
-    var target = document.activeElement && document.activeElement !== document.body
-      ? document.activeElement
-      : document;
-    target.dispatchEvent(new KeyboardEvent('keydown', {
-      key: isRedo ? 'Z' : 'z',
-      code: 'KeyZ',
-      ctrlKey: true,
-      shiftKey: isRedo,
-      bubbles: true,
-      cancelable: true
-    }));
-    window.setTimeout(scheduleSync, 40);
-  }
-
-  function syncTopBarHistoryProxy() {
-    var tools = document.querySelector('.work-header .header-tools');
-    if (!tools) return;
-
-    var box = document.getElementById('vf-top-local-history');
-    if (!box) {
-      box = el('div', { id: 'vf-top-local-history', role: 'group', 'aria-label': '局部历史操作' });
-      var undoProxy = el('button', {
-        type: 'button',
-        className: 'hdr-icon-btn',
-        'data-vf-history': 'undo',
-        'aria-label': '撤销',
-        title: '撤销'
-      });
-      var redoProxy = el('button', {
-        type: 'button',
-        className: 'hdr-icon-btn',
-        'data-vf-history': 'redo',
-        'aria-label': '重做',
-        title: '重做'
-      });
-      undoProxy.addEventListener('click', function () { triggerHistoryAction('undo'); });
-      redoProxy.addEventListener('click', function () { triggerHistoryAction('redo'); });
-      box.appendChild(undoProxy);
-      box.appendChild(redoProxy);
-      tools.insertBefore(box, tools.firstChild);
-    } else if (box.parentElement !== tools || tools.firstChild !== box) {
-      tools.insertBefore(box, tools.firstChild);
-    }
-
-    var proxyUndo = box.querySelector('[data-vf-history="undo"]');
-    var proxyRedo = box.querySelector('[data-vf-history="redo"]');
-    syncTopBarHistoryButtonArt(proxyUndo, 'history-undo');
-    syncTopBarHistoryButtonArt(proxyRedo, 'history-redo');
-    syncToolbarArtTokens();
-
-    var local = findVisibleLocalHistoryButtons();
-    var hasLocal = Boolean(local.undo || local.redo);
-    document.documentElement.classList.toggle('vf-use-local-undo', hasLocal);
-    if (hasLocal) {
-      if (proxyUndo) proxyUndo.disabled = !(local.undo && !local.undo.disabled);
-      if (proxyRedo) proxyRedo.disabled = !(local.redo && !local.redo.disabled);
-    }
-  }
-
   function installTouchBridges() {
     // 1. Pinch-to-wheel on verified zoomable timeline / pitch / NLE plots (Arranger .piano-scroll has its own non-passive engine)
     var pinchTargetSel = '.rt-body-scroll, .curves-plot-col, .align-timeline, .ss-nle-viewport';
@@ -2692,7 +2664,7 @@
       if (!host) return;
       var dx = e.touches[1].clientX - e.touches[0].clientX;
       var dy = e.touches[1].clientY - e.touches[0].clientY;
-      pinchState = { host: host, dist: Math.hypot(dx, dy), absDx: Math.abs(dx), absDy: Math.abs(dy) };
+      pinchState = { host: host, target: e.target || host, dist: Math.hypot(dx, dy), absDx: Math.abs(dx), absDy: Math.abs(dy) };
     }, { passive: true });
 
     document.addEventListener('touchmove', function (e) {
@@ -2705,7 +2677,8 @@
       var cx = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
       var cy = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
       var vertical = pinchState.absDy > pinchState.absDx * 1.4;
-      pinchState.host.dispatchEvent(new WheelEvent('wheel', {
+      var dispatchEl = (pinchState.target && pinchState.target.isConnected) ? pinchState.target : pinchState.host;
+      dispatchEl.dispatchEvent(new WheelEvent('wheel', {
         bubbles: true,
         cancelable: true,
         clientX: cx,
@@ -2730,6 +2703,9 @@
       window.clearTimeout(lpTimer);
       lpStart = null;
     }
+    document.addEventListener('contextmenu', function (e) {
+      if (e.isTrusted) clearLp();
+    }, true);
     document.addEventListener('touchstart', function (e) {
       clearLp();
       if (e.touches.length !== 1) return;
@@ -2766,7 +2742,36 @@
 
     document.addEventListener('touchend', clearLp, { passive: true });
     document.addEventListener('touchcancel', clearLp, { passive: true });
+
+    // 3. Keep focused inputs inside mobile popovers scrolled cleanly above IME
+    document.addEventListener('focusin', function (e) {
+      var inp = e.target;
+      if (!inp || !inp.closest || !document.documentElement.classList.contains('vf-android-phone')) return;
+      if (!inp.closest('.rt-phone-popover, .phoneme-batch-popover, .equalize-popover, .voice-popup')) return;
+      window.setTimeout(function () {
+        if (inp.isConnected && document.activeElement === inp && typeof inp.scrollIntoView === 'function') {
+          try { inp.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_e) {}
+        }
+      }, 140);
+    }, true);
   }
+
+  var exportToastTimer = 0;
+  window.__VF_EXPORT_RESULT__ = function (ok, message) {
+    var txt = String(message || (ok ? '已保存导出文件' : '导出未完成'));
+    var toast = document.getElementById('vf-android-export-toast');
+    if (!toast) {
+      toast = el('div', { id: 'vf-android-export-toast', role: 'status', 'aria-live': 'polite' });
+      document.body.appendChild(toast);
+    }
+    toast.classList.toggle('is-error', !ok);
+    setTextIfChanged(toast, txt);
+    toast.classList.add('open');
+    window.clearTimeout(exportToastTimer);
+    exportToastTimer = window.setTimeout(function () {
+      toast.classList.remove('open');
+    }, 2600);
+  };
 
   window.__VF_APPLY_DEVICE_PROFILE__ = function (profile) {
     if (!profile) return;
@@ -2795,20 +2800,29 @@
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
       return 'handled';
     }
-    // 3. Context menus & popovers
-    var popover = document.querySelector('#vcSelectMenu, .send-audio-popover, .ss-clip-ctx-menu, .rt-phone-ctx, .rt-phone-popover, .voice-popup, .phonation-popup, .dict-popover, .roll-more-popover, .rm-dict-popover, .rm-syntax-popover, #tgReadingMenu, .rt-reading-menu, .er-sel-popover, .er-ctx-menu');
+    // 3. Context menus & popovers (innermost menus first, avoid leaking Escape to Settings/AI Drawer)
+    var popover = document.querySelector('#vcSelectMenu')
+      || document.querySelector('.phoneme-batch-popover, .equalize-popover')
+      || document.querySelector('.send-audio-popover, .ss-clip-ctx-menu, .rt-phone-ctx, .rt-phone-popover, .voice-popup, .phonation-popup, .dict-popover, .roll-more-popover, .rm-dict-popover, .rm-syntax-popover, #tgReadingMenu, .rt-reading-menu, .er-sel-popover, .er-ctx-menu');
     if (popover) {
       var pClose = popover.querySelector('button[aria-label*="关闭"], button[title*="关闭"]');
       if (pClose) {
         pClose.click();
         return 'handled';
       }
-      popover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-      if (document.activeElement && typeof document.activeElement.dispatchEvent === 'function') {
-        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      if (document.activeElement && popover.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
       }
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      document.body.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, clientX: 0, clientY: 0, pointerId: 1
+      }));
+      if (popover.isConnected) {
+        popover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: false }));
+      }
+      if (popover.isConnected && !document.querySelector('.settings-view, .guide-shell, .assistant-pane')) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      }
       return 'handled';
     }
     // 4. Modals, StyleLab & Tour overlay
@@ -2986,7 +3000,8 @@
     });
   }
 
-  function syncFromNativeOrWindow() {
+  function syncFromNativeOrWindow(ev) {
+    if (ev && ev.type === 'resize' && ev.isTrusted === false) return;
     var nextProfile = null;
     try {
       if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.getDeviceProfile === 'function') {
@@ -2998,6 +3013,10 @@
     }
     var w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 390);
     var h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 844);
+    var imeActive = Boolean(
+      (nextProfile && (nextProfile.imeOpen || Number(nextProfile.imeBottomDp || 0) > 80)) ||
+      document.documentElement.classList.contains('vf-ime-open')
+    );
     if (!nextProfile) {
       var shortEdge = Math.min(w, h);
       nextProfile = Object.assign({}, currentProfile || {}, {
@@ -3005,10 +3024,10 @@
         smallestWidthDp: shortEdge,
         windowWidthDp: w,
         windowHeightDp: h,
-        orientation: w >= h ? 'landscape' : 'portrait',
+        orientation: imeActive && currentProfile && currentProfile.orientation ? currentProfile.orientation : (w >= h ? 'landscape' : 'portrait'),
         sizeTier: shortEdge <= 375 ? 'compact' : (shortEdge <= 420 ? 'standard' : 'large')
       });
-    } else if ((nextProfile.windowWidthDp >= nextProfile.windowHeightDp) !== (w >= h)) {
+    } else if (!imeActive && (nextProfile.windowWidthDp >= nextProfile.windowHeightDp) !== (w >= h)) {
       nextProfile = Object.assign({}, nextProfile, {
         windowWidthDp: w,
         windowHeightDp: h,

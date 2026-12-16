@@ -387,13 +387,14 @@ class CoreSynthesisPipeline(
 
         // Non-neural general fallback (direct tract_frames / reference playback at arbitrary step_hz)
         if (!req.predictArticulation || req.spans.isEmpty()) {
-            val activeTrills = resolveTrillSpansFromRequest(req)
+            val activeTrills = if (req.trillModulated) emptyList() else resolveTrillSpansFromRequest(req)
             val tractEff = if (activeTrills.isNotEmpty() && req.stepHz >= 200) {
                 TrillModulator.applyTrillToTract19(req.tractFrames19, activeTrills, req.stepHz.toDouble())
             } else {
                 req.tractFrames19
             }
             val n50 = max(1, (req.sampleCount + 959) / 960)
+            val sampleIdx50 = IntArray(n50)
             val rawM27Pa50 = FloatArray(n50 * 27)
             val manRoot50 = BooleanArray(n50)
             val rootTrx50 = FloatArray(n50)
@@ -402,6 +403,7 @@ class CoreSynthesisPipeline(
 
             for (t50 in 0 until n50) {
                 val srcPos = ((t50 + 0.5) / 50.0 * req.stepHz.toDouble() - 0.5).coerceIn(0.0, (nIn - 1).toDouble())
+                sampleIdx50[t50] = srcPos.roundToInt().coerceIn(0, nIn - 1)
                 val i0 = srcPos.toInt().coerceIn(0, nIn - 1)
                 val i1 = min(nIn - 1, i0 + 1)
                 val w = (srcPos - i0).toFloat()
@@ -476,6 +478,10 @@ class CoreSynthesisPipeline(
                     }
                     if (abs(lh50[t]) > 1e-3f) m33Out[base + 19] = lh50[t]
                 }
+            }
+
+            if (req.spans.isNotEmpty() && (req.hasSegmentEdits || !req.bellModulated)) {
+                applyBellOverlaysTo50Hz(m33Out, f0Out, req.spans, nIn, sampleIdx50)
             }
 
             applyVoqsOverlays50hz(n50, m33Out, vOut, req.voqsSource14_50hz, req.voqsHyDelta50hz, null, req.shimmer, req.flutter)
@@ -607,8 +613,10 @@ class CoreSynthesisPipeline(
         val useRefInpaint = keepRef200 != null && keepRef200.any { it < 0.99f }
 
         val trillSpans = ArrayList<TrillSpanInput>()
-        val autoCollectTrills = req.trillSpans.isEmpty()
-        trillSpans.addAll(req.trillSpans)
+        val autoCollectTrills = !req.trillModulated && req.trillSpans.isEmpty()
+        if (!req.trillModulated) {
+            trillSpans.addAll(req.trillSpans)
+        }
 
         for (span in req.spans) {
             val a = span.startFrame.coerceIn(0, size)
@@ -704,6 +712,8 @@ class CoreSynthesisPipeline(
         val segVoiced50 = FloatArray(n50)
         val qtaClosure50 = ByteArray(n50)
         val creakDiac50 = BooleanArray(n50)
+        val unvDynPrCap50 = BooleanArray(n50)
+        val fvPostAspG50 = FloatArray(n50)
         val deferredPins = ArrayList<DeferredPin>()
         val deferredSrcPins = ArrayList<DeferredSrcPin>()
         val onsetNasalPins = ArrayList<OnsetNasalPin>()
@@ -742,6 +752,7 @@ class CoreSynthesisPipeline(
             }
 
             var lastClEnd = gS0
+            val hasSepRelAndAsp = group.any { it.phase == "release" } && group.any { it.phase == "aspiration" }
             for (seg in group) {
                 val segSilent = seg.phase == "silence" || seg.ipa == "sil"
                 val effIpa = if (segSilent) "sil" else IpaPhonetics32.canonicalizeIpaLookup(seg.ipa)
@@ -844,10 +855,16 @@ class CoreSynthesisPipeline(
                         isRel = isRel,
                         isAsp = isAsp,
                         segVoiced = segVoiced,
+                        hasSepRelAndAsp = hasSepRelAndAsp,
                         s0 = s0,
                         s1 = s1,
                         spanLen = spanLen,
+                        nFrames = n50,
+                        pf32 = pf32,
                         rawBase33 = rawBase33,
+                        tract2AreaFile = tract2AreaFile,
+                        unvDynPrCap50 = unvDynPrCap50,
+                        fvPostAspG50 = fvPostAspG50,
                         deferredPins = deferredPins,
                         deferredSrcPins = deferredSrcPins,
                     )
@@ -945,10 +962,26 @@ class CoreSynthesisPipeline(
 
                     if (!isCl && IpaPhonetics32.hasPhonationDiacritics(effIpa)) {
                         val bellS = bellEnv(spanLen, peak = 0.90f, edge = 0.25f)
+                        val srcPose = rawBase33.copyOfRange(s0 * 33 + 20, s0 * 33 + 33)
+                        val effNfdPhon = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpa))
+                        val effIgnPhon = IpaPhonetics32.computeIgnoredDiacritics(effNfdPhon)
+                        if (!segVoiced && effNfdPhon.contains('\u0348') && '\u0348' !in effIgnPhon && isRel) {
+                            val fPhys = M33Contract.denormalizeM33(rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33))
+                            fPhys[20] = max(fPhys[20], 920f)
+                            fPhys[21] = max(fPhys[21], 0.085f)
+                            fPhys[22] = max(fPhys[22], 0.085f)
+                            fPhys[23] = max(fPhys[23], 0.024f)
+                            fPhys[25] = min(fPhys[25], -0.06f)
+                            if (pf32[s0 * 32 + 12] >= 0.5f) {
+                                fPhys[30] = max(fPhys[30], 0.075f)
+                            }
+                            val fNorm = M33Contract.normalizeM33(fPhys)
+                            System.arraycopy(fNorm, 20, srcPose, 0, 13)
+                        }
                         val src13 = FloatArray(spanLen * 13)
                         val pin13 = FloatArray(spanLen * 13)
                         for (r in 0 until spanLen) {
-                            System.arraycopy(rawBase33, s0 * 33 + 20, src13, r * 13, 13)
+                            System.arraycopy(srcPose, 0, src13, r * 13, 13)
                             for (c in 0 until 13) pin13[r * 13 + c] = bellS[r]
                         }
                         deferredSrcPins.add(DeferredSrcPin(s0, s1, src13, pin13))
@@ -1210,6 +1243,14 @@ class CoreSynthesisPipeline(
                 val nVal = m33NormOut[base + j].coerceIn(-1f, 1f)
                 m33Final[base + j] = 0.5f * (nVal + 1f) * (M33Contract.M33_MAX[j] - M33Contract.M33_MIN[j]) + M33Contract.M33_MIN[j]
             }
+            if (unvDynPrCap50[t] && prLk50[t] <= 1e-3f && voLk50[t] <= 1e-3f && !anchor50[t]) {
+                m33Final[base + 20] = min(m33Final[base + 20], 890f)
+            }
+            if (fvPostAspG50[t] > 1e-3f && voLk50[t] <= 1e-3f && !anchor50[t]) {
+                m33Final[base + 30] = max(m33Final[base + 30], fvPostAspG50[t])
+                m33Final[base + 23] = max(m33Final[base + 23], 0.062f)
+                m33Final[base + 5] = max(m33Final[base + 5], 0.36f)
+            }
         }
 
         // Sync nasal_release / lateral_release modes + normal lateralized stops
@@ -1306,36 +1347,8 @@ class CoreSynthesisPipeline(
         }
 
         // Raised-cosine bell overlays (tract, glottis, and caller F0 delta)
-        for (span in req.spans) {
-            val a = span.startFrame.coerceIn(0, size)
-            val b = span.endFrame.coerceIn(a, size)
-            if (b <= a) continue
-            val hasBell = span.m27Target.isNotEmpty() || span.m27Delta.isNotEmpty() ||
-                span.t19Target.isNotEmpty() || span.t19Delta.isNotEmpty()
-            if (!hasBell) continue
-            val bell = raisedCosineBell200(b - a, span.targetU)
-            var peakRel = 0
-            for (k in 1 until bell.size) if (bell[k] > bell[peakRel]) peakRel = k
-            val peakAbs200 = a + peakRel
-            val peakT50 = (0 until n50).minByOrNull { abs(sample[it] - peakAbs200) } ?: 0
-
-            val peakM33 = FloatArray(33) { j -> m33Final[peakT50 * 33 + j] }
-            val (deltaM33, deltaF0) = ProsodyLogicHelpers.computeBellDeltaM33AndF0(
-                m33AtPeak = peakM33,
-                f0AtPeak = f0Final[peakT50],
-                m27Target = span.m27Target,
-                m27Delta = span.m27Delta,
-                t19Target = span.t19Target,
-                t19Delta = span.t19Delta,
-            )
-
-            for (t in 0 until n50) {
-                val s = sample[t]
-                if (s < a || s >= b) continue
-                val bw = bell[s - a]
-                for (j in 0 until 33) m33Final[t * 33 + j] += bw * deltaM33[j]
-                if (deltaF0 != 0f) f0Final[t] = (f0Final[t] + bw * deltaF0).coerceIn(20f, M33Contract.F0_SYNTH_MAX_HZ.toFloat())
-            }
+        if (req.hasSegmentEdits || !req.bellModulated) {
+            applyBellOverlaysTo50Hz(m33Final, f0Final, req.spans, size, sample)
         }
 
         // Apply VoQS HY delta and flutter/shimmer floors
@@ -1395,7 +1408,7 @@ class CoreSynthesisPipeline(
                 m33Final[base + j] = m33Final[base + j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
             }
         }
-        if (trillSpans.isNotEmpty()) {
+        if (!req.trillModulated && trillSpans.isNotEmpty()) {
             TrillModulator.applyTrillToM3350Hz(m33Final, n50, trillSpans, stepHz = 50.0, modulateAerodynamics50Hz = true)
         }
 
@@ -1543,10 +1556,16 @@ class CoreSynthesisPipeline(
         isRel: Boolean,
         isAsp: Boolean,
         segVoiced: Boolean,
+        hasSepRelAndAsp: Boolean,
         s0: Int,
         s1: Int,
         spanLen: Int,
+        nFrames: Int,
+        pf32: FloatArray,
         rawBase33: FloatArray,
+        tract2AreaFile: File?,
+        unvDynPrCap50: BooleanArray,
+        fvPostAspG50: FloatArray,
         deferredPins: MutableList<DeferredPin>,
         deferredSrcPins: MutableList<DeferredSrcPin>,
     ) {
@@ -1555,16 +1574,21 @@ class CoreSynthesisPipeline(
         val recomposePin = !isCl && IpaPhonetics32.needsM33RecomposePin(effIpa)
         val exactInVocab = if (recomposePin) false else poseBank.isExactCanonicalSymbol(effIpa)
         val tmpl = if (recomposePin) null else poseBank.lookupDynamicTemplate(effIpa)
-        val useDyn = tmpl != null && (
+        var useDyn = tmpl != null && (
             tmpl.vocabId == null || !exactInVocab || tmpl.symbol in IpaPhonetics32.COLLISION_FORCE_REF_DYN
             )
-        if (useDyn) {
-            val useCanonicalPose = !isCl && tmpl.symbol in IpaPhonetics32.FORCE_REF_USE_CANONICAL_POSE
-            if (useCanonicalPose || tmpl.traj16x33Norm.size >= 33) {
-                val pinEdge = if (spanLen >= 3) 0.14f else 0.28f
+        val useCanonPose = tmpl != null && tmpl.symbol in IpaPhonetics32.FORCE_REF_USE_CANONICAL_POSE
+        if (useDyn && isCl && useCanonPose) {
+            // Do NOT overwrite tight IPA2Tract-Lite + canonical closure with unclosed 2-take template (e.g. cʰ)
+            useDyn = false
+        }
+        if (useDyn && tmpl != null) {
+            val useCanonicalForSpan = !isCl && useCanonPose
+            if (useCanonicalForSpan || tmpl.traj16x33Norm.size >= 33) {
+                val pinEdge = if (useCanonicalForSpan) 0.45f else if (spanLen >= 3) 0.14f else 0.28f
                 val dyn20 = FloatArray(spanLen * 20)
                 val dynSrc13 = FloatArray(spanLen * 13)
-                if (useCanonicalPose) {
+                if (useCanonicalForSpan) {
                     val poseOff = s0 * 33
                     for (r in 0 until spanLen) {
                         System.arraycopy(rawBase33, poseOff, dyn20, r * 20, 20)
@@ -1573,8 +1597,32 @@ class CoreSynthesisPipeline(
                 } else {
                     val nPts = tmpl.traj16x33Norm.size / 33
                     val halfN = max(2, nPts / 2)
-                    val rStart = if (isRel && !isCl) max(0, nPts - halfN) else 0
-                    val rEnd = if (isCl && !isRel) min(nPts, halfN) else nPts
+                    val rStart: Int
+                    val rEnd: Int
+                    when {
+                        isCl && !isRel -> {
+                            rStart = 0
+                            rEnd = min(nPts, if (hasSepRelAndAsp) max(2, (nPts * 3) / 8) else halfN)
+                        }
+                        role == "release" && hasSepRelAndAsp -> {
+                            val r0 = max(2, (nPts * 3) / 8).coerceAtMost(max(0, nPts - 1))
+                            val r1 = max(r0 + 2, (nPts * 5) / 8).coerceAtMost(nPts)
+                            rStart = r0
+                            rEnd = r1
+                        }
+                        role == "aspiration" && hasSepRelAndAsp -> {
+                            rStart = max(4, (nPts * 5) / 8).coerceAtMost(max(0, nPts - 1))
+                            rEnd = nPts
+                        }
+                        isRel && !isCl -> {
+                            rStart = max(0, nPts - halfN)
+                            rEnd = nPts
+                        }
+                        else -> {
+                            rStart = 0
+                            rEnd = nPts
+                        }
+                    }
                     val resampled20 = resampleTemplateCols(tmpl.traj16x33Norm, rStart, rEnd, 0, 20, spanLen)
                     val resampled13 = resampleTemplateCols(tmpl.traj16x33Norm, rStart, rEnd, 20, 13, spanLen)
                     System.arraycopy(resampled20, 0, dyn20, 0, dyn20.size)
@@ -1588,9 +1636,22 @@ class CoreSynthesisPipeline(
                 deferredPins.add(DeferredPin(s0, s1, dyn20, pin20))
 
                 if (!segVoiced) {
-                    for (r in 0 until spanLen) dynSrc13[r * 13 + 5] = min(dynSrc13[r * 13 + 5], -0.04f)
+                    for (r in 0 until spanLen) {
+                        dynSrc13[r * 13 + 5] = min(dynSrc13[r * 13 + 5], -0.04f)
+                        if (!useCanonPose) {
+                            dynSrc13[r * 13 + 0] = min(dynSrc13[r * 13 + 0], 0.10f)
+                        }
+                    }
+                    if (!isCl && (isRel || isAsp)) {
+                        for (idx in s0 until min(nFrames, s1 + 1)) unvDynPrCap50[idx] = true
+                    }
                 }
-                val bellSrc = bellEnv(spanLen, peak = 0.82f, edge = pinEdge)
+                if (!isCl && tmpl.symbol == "ʡ") {
+                    for (r in 0 until spanLen) {
+                        dynSrc13[r * 13 + 0] = max(dynSrc13[r * 13 + 0], 0.0625f)
+                    }
+                }
+                val bellSrc = bellEnv(spanLen, peak = if (useCanonPose) 0.86f else 0.82f, edge = pinEdge)
                 val pin13 = FloatArray(spanLen * 13)
                 for (r in 0 until spanLen) {
                     for (c in intArrayOf(0, 1, 2, 3, 5, 10, 11)) pin13[r * 13 + c] = bellSrc[r]
@@ -1600,17 +1661,76 @@ class CoreSynthesisPipeline(
         } else if (!exactInVocab && !isCl) {
             val org20 = IpaPhonetics32.computeM33OrganMask20(effIpa)
             val bell = bellEnv(spanLen, peak = 0.88f, edge = if (spanLen >= 3) 0.14f else 0.25f)
-            val pose = rawBase33.copyOfRange(s0 * 33, s0 * 33 + 20)
+            val pose33 = rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33)
+            var pose20Target = pose33.copyOfRange(0, 20)
+            val fvSeg = IpaPhonetics32.parseFricativizedVowel(effIpa)
+            if (fvSeg != null) {
+                val vPart = fvSeg.vowelPart
+                val fPart = fvSeg.fricativePart
+                val fw = fvSeg.fricWeight
+                if (tract2AreaFile != null) {
+                    runCatching {
+                        val pVN = poseBank.lookupPoseNorm(vPart, isClosure = false, isAspiration = false)
+                        val pFN = poseBank.lookupPoseNorm(fPart, isClosure = false, isAspiration = false)
+                        val pv20 = M33Contract.denormalizeM33(pVN)
+                        val pf20 = M33Contract.denormalizeM33(pFN)
+                        val wf20 = IpaPhonetics32.computeM33OrganMask20(fPart)
+                        val curA = predictOralMinArea4(tract2AreaFile, pose20Target)
+                        if (curA < 0.06f || curA > 0.22f) {
+                            var loA = 0.18f
+                            var hiA = 0.88f
+                            var bestP20 = pose20Target
+                            var bestErr = abs(curA - 0.12f)
+                            val basePhys33 = M33Contract.denormalizeM33(pose33)
+                            for (step in 0 until 6) {
+                                val midA = 0.5f * (loA + hiA)
+                                val candFull = basePhys33.copyOf()
+                                for (d in 0 until 20) {
+                                    val aD = if (wf20[d] >= 0.70f) min(0.92f, midA + 0.10f) else midA * 0.75f
+                                    candFull[d] = ((1f - aD) * pv20[d] + aD * pf20[d])
+                                        .coerceIn(M33Contract.M33_MIN[d], M33Contract.M33_MAX[d])
+                                }
+                                val candN20 = M33Contract.normalizeM33(candFull).copyOfRange(0, 20)
+                                val candA = predictOralMinArea4(tract2AreaFile, candN20)
+                                val err = abs(candA - 0.12f)
+                                if (err < bestErr) {
+                                    bestErr = err
+                                    bestP20 = candN20
+                                }
+                                if (candA > 0.12f) loA = midA else hiA = midA
+                            }
+                            pose20Target = bestP20
+                        }
+                    }
+                }
+                val fvSrc13 = FloatArray(spanLen * 13)
+                val fvBell = bellEnv(spanLen, peak = if (fPart == "v" || fPart == "f") 0.86f else 0.76f, edge = 0.25f)
+                val fvSrcMask = FloatArray(spanLen * 13)
+                for (r in 0 until spanLen) {
+                    System.arraycopy(pose33, 20, fvSrc13, r * 13, 13)
+                    for (c in intArrayOf(0, 3, 5, 10, 11)) fvSrcMask[r * 13 + c] = fvBell[r]
+                }
+                deferredSrcPins.add(DeferredSrcPin(s0, s1, fvSrc13, fvSrcMask))
+                if (fPart == "v" || fPart == "f") {
+                    val postEnv = bellEnv(spanLen, peak = if (fw >= 0.45f) 0.58f else 0.52f, edge = 0.22f)
+                    for (r in 0 until spanLen) {
+                        val idx = s0 + r
+                        if (idx in fvPostAspG50.indices) {
+                            fvPostAspG50[idx] = max(fvPostAspG50[idx], postEnv[r])
+                        }
+                    }
+                }
+            }
             val static20 = FloatArray(spanLen * 20)
             val pin20 = FloatArray(spanLen * 20)
             for (r in 0 until spanLen) {
-                System.arraycopy(pose, 0, static20, r * 20, 20)
+                System.arraycopy(pose20Target, 0, static20, r * 20, 20)
                 for (c in 0 until 20) pin20[r * 20 + c] = bell[r] * org20[c]
             }
             deferredPins.add(DeferredPin(s0, s1, static20, pin20))
         }
 
-        // Pure velum opening (VO/VS) & lateral release bell pins without alveolar [n] closure
+        // Pure velum opening (VO/VS), lateral release, voiceless nasal & weak fricative bell pins
         if (!isCl && effNfd.contains('\u0303') && '\u0303' !in effIgnored) {
             val vel20 = FloatArray(spanLen * 20)
             val velMask = FloatArray(spanLen * 20)
@@ -1638,7 +1758,26 @@ class CoreSynthesisPipeline(
                 velRelMask[r * 20 + 7] = bellVo[r]
             }
             deferredPins.add(DeferredPin(s0, s1, velRel20, velRelMask))
-        } else if (!isCl && effNfd.contains('ˡ') && 'ˡ' !in effIgnored && !effNfd.contains('\u031a') && !effNfd.contains('ⁿ')) {
+            if (role == "nasal_release" && !segVoiced) {
+                val nrPhys = M33Contract.denormalizeM33(rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33))
+                nrPhys[20] = max(nrPhys[20], 880f)
+                nrPhys[21] = max(nrPhys[21], 0.088f)
+                nrPhys[22] = max(nrPhys[22], 0.088f)
+                nrPhys[23] = max(nrPhys[23], 0.025f)
+                nrPhys[25] = min(nrPhys[25], -0.05f)
+                nrPhys[30] = max(nrPhys[30], 0.08f)
+                val nrNorm = M33Contract.normalizeM33(nrPhys)
+                val nrSrc = FloatArray(spanLen * 13)
+                val nrMask = FloatArray(spanLen * 13)
+                for (r in 0 until spanLen) {
+                    System.arraycopy(nrNorm, 20, nrSrc, r * 13, 13)
+                    for (c in intArrayOf(0, 1, 2, 3, 5, 10)) nrMask[r * 13 + c] = 0.78f
+                }
+                deferredSrcPins.add(DeferredSrcPin(s0, s1, nrSrc, nrMask))
+            }
+        } else if (role == "lateral_release" ||
+            (!isCl && effNfd.contains('ˡ') && 'ˡ' !in effIgnored && !effNfd.contains('\u031a') && !effNfd.contains('ⁿ'))
+        ) {
             val ts2Norm = 2f * (0.0f - M33Contract.M33_MIN[15]) / (M33Contract.M33_MAX[15] - M33Contract.M33_MIN[15]) - 1f
             val ts3Norm = 2f * (-0.90f - M33Contract.M33_MIN[16]) / (M33Contract.M33_MAX[16] - M33Contract.M33_MIN[16]) - 1f
             val latRel20 = FloatArray(spanLen * 20)
@@ -1653,6 +1792,59 @@ class CoreSynthesisPipeline(
                 latRelMask[r * 20 + 16] = bellTs3[r]
             }
             deferredPins.add(DeferredPin(s0, s1, latRel20, latRelMask))
+            if (role == "lateral_release" && !segVoiced) {
+                val lrPhys = M33Contract.denormalizeM33(rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33))
+                lrPhys[20] = max(lrPhys[20], 880f)
+                lrPhys[21] = max(lrPhys[21], 0.088f)
+                lrPhys[22] = max(lrPhys[22], 0.088f)
+                lrPhys[23] = max(lrPhys[23], 0.025f)
+                lrPhys[25] = min(lrPhys[25], -0.05f)
+                lrPhys[30] = max(lrPhys[30], 0.08f)
+                val lrNorm = M33Contract.normalizeM33(lrPhys)
+                val lrSrc = FloatArray(spanLen * 13)
+                val lrMask = FloatArray(spanLen * 13)
+                for (r in 0 until spanLen) {
+                    System.arraycopy(lrNorm, 20, lrSrc, r * 13, 13)
+                    for (c in intArrayOf(0, 1, 2, 3, 5, 10)) lrMask[r * 13 + c] = 0.78f
+                }
+                deferredSrcPins.add(DeferredSrcPin(s0, s1, lrSrc, lrMask))
+            }
+        } else if (!isCl && !segVoiced && pf32[s0 * 32 + 13] >= 0.5f) {
+            val vnVsNorm = 2f * (0.82f - M33Contract.M33_MIN[6]) / (M33Contract.M33_MAX[6] - M33Contract.M33_MIN[6]) - 1f
+            val vnVoNorm = 2f * (0.85f - M33Contract.M33_MIN[7]) / (M33Contract.M33_MAX[7] - M33Contract.M33_MIN[7]) - 1f
+            val vn20 = FloatArray(spanLen * 20)
+            val vnMask = FloatArray(spanLen * 20)
+            val bellVs = bellEnv(spanLen, peak = 0.88f, edge = 0.40f)
+            val bellVo = bellEnv(spanLen, peak = 0.95f, edge = 0.45f)
+            for (r in 0 until spanLen) {
+                System.arraycopy(rawBase33, s0 * 33, vn20, r * 20, 20)
+                vn20[r * 20 + 6] = max(vn20[r * 20 + 6], vnVsNorm)
+                vn20[r * 20 + 7] = max(vn20[r * 20 + 7], vnVoNorm)
+                vnMask[r * 20 + 6] = bellVs[r]
+                vnMask[r * 20 + 7] = bellVo[r]
+            }
+            deferredPins.add(DeferredPin(s0, s1, vn20, vnMask))
+        } else if (!isCl && !segVoiced && (effIpa == "f" || effIpa == "θ")) {
+            val wkSrc = FloatArray(spanLen * 13)
+            val wkMask = FloatArray(spanLen * 13)
+            val wkBell = bellEnv(spanLen, peak = 0.72f, edge = 0.25f)
+            for (r in 0 until spanLen) {
+                System.arraycopy(rawBase33, s0 * 33 + 20, wkSrc, r * 13, 13)
+                for (c in intArrayOf(0, 5, 10)) wkMask[r * 13 + c] = wkBell[r]
+            }
+            deferredSrcPins.add(DeferredSrcPin(s0, s1, wkSrc, wkMask))
+            if (effIpa == "f") {
+                val ldFloor = 2f * (0.42f - M33Contract.M33_MIN[5]) / (M33Contract.M33_MAX[5] - M33Contract.M33_MIN[5]) - 1f
+                val f20 = FloatArray(spanLen * 20)
+                val fMask = FloatArray(spanLen * 20)
+                val fBell = bellEnv(spanLen, peak = 0.75f, edge = 0.25f)
+                for (r in 0 until spanLen) {
+                    System.arraycopy(rawBase33, s0 * 33, f20, r * 20, 20)
+                    f20[r * 20 + 5] = max(f20[r * 20 + 5], ldFloor)
+                    fMask[r * 20 + 5] = fBell[r]
+                }
+                deferredPins.add(DeferredPin(s0, s1, f20, fMask))
+            }
         }
 
         // Restore sibilant frication release on voiced affricates `dʑ` (also `ȡʑ`/`ʥ`) and `dz` (`ʣ`)
@@ -1723,23 +1915,6 @@ class CoreSynthesisPipeline(
                     deferredSrcPins.add(DeferredSrcPin(s0, s1, sibSrc13, sibSrcMask))
                 }
             }
-        }
-    }
-
-    private fun raisedCosineBell200(length: Int, targetU: Float): FloatArray {
-        if (length <= 0) return FloatArray(0)
-        if (length == 1) return floatArrayOf(1f)
-        val u0 = targetU.coerceIn(0f, 1f).toDouble()
-        return FloatArray(length) { idx ->
-            val u = idx.toDouble() / (length - 1).toDouble()
-            val warped = when {
-                u0 <= 1e-4 -> 0.5 + 0.5 * u
-                u0 >= 1.0 - 1e-4 -> 0.5 * u
-                u <= u0 -> 0.5 * (u / u0)
-                else -> 0.5 + 0.5 * ((u - u0) / (1.0 - u0))
-            }
-            val s = sin(PI * warped)
-            (s * s).toFloat()
         }
     }
 
@@ -2380,6 +2555,8 @@ class CoreSynthesisPipeline(
         val nasalMask50 = BooleanArray(tCount)
         val silenceMask50 = BooleanArray(tCount) { true }
         val creakDiac50 = BooleanArray(tCount)
+        val unvDynPrCap50 = BooleanArray(tCount)
+        val fvPostAspG50 = FloatArray(tCount)
 
         val phoneGroups = prosody.events.groupBy { it.groupIdx }.values.toList()
         val phoneSpans = ArrayList<PhoneSpan>(phoneGroups.size)
@@ -2457,6 +2634,7 @@ class CoreSynthesisPipeline(
             }
 
             var lastClEnd = gS0
+            val hasSepRelAndAsp = group.any { it.isRelease } && group.any { it.isAspiration && !it.isRelease }
             for (seg in group) {
                 val effIpa = if (seg.isSil) "sil" else IpaPhonetics32.canonicalizeIpaLookup(seg.ipa)
                 val segNfd = if (seg.isSil) "sil" else IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpa))
@@ -2559,10 +2737,10 @@ class CoreSynthesisPipeline(
                     val span = max(1, s1 - s0)
                     val roleName = when {
                         seg.isClosure -> "closure"
-                        seg.isAspiration -> "aspiration"
                         seg.isRelease && segHasNasalRel -> "nasal_release"
                         seg.isRelease && segHasLatRel -> "lateral_release"
                         seg.isRelease -> "release"
+                        seg.isAspiration -> "aspiration"
                         else -> "normal"
                     }
                     directSpans50.add(
@@ -2582,10 +2760,16 @@ class CoreSynthesisPipeline(
                         isRel = seg.isRelease,
                         isAsp = seg.isAspiration,
                         segVoiced = seg.isVoiced,
+                        hasSepRelAndAsp = hasSepRelAndAsp,
                         s0 = s0,
                         s1 = s1,
                         spanLen = span,
+                        nFrames = tCount,
+                        pf32 = pf32,
                         rawBase33 = rawBase33,
+                        tract2AreaFile = tract2AreaFile,
+                        unvDynPrCap50 = unvDynPrCap50,
+                        fvPostAspG50 = fvPostAspG50,
                         deferredPins = deferredPins,
                         deferredSrcPins = deferredSrcPins,
                     )
@@ -2617,10 +2801,10 @@ class CoreSynthesisPipeline(
                             val bellN = if (span > 1) {
                                 FloatArray(span) { k ->
                                     val u = (k + 0.5f) / span.toFloat()
-                                    0.28f + 0.69f * sin(Math.PI * u).toFloat()
+                                    (0.35f + 0.65f * sin(Math.PI * u).toFloat()).coerceIn(0f, 1f)
                                 }
                             } else {
-                                floatArrayOf(0.95f)
+                                floatArrayOf(1f)
                             }
                             val orgN = FloatArray(20)
                             for (d in dims) orgN[d] = 1f
@@ -2637,10 +2821,24 @@ class CoreSynthesisPipeline(
 
                     if (!seg.isClosure && IpaPhonetics32.hasPhonationDiacritics(effIpa)) {
                         val bellS = bellEnv(span, peak = 0.90f, edge = 0.25f)
+                        val srcPose = rawBase33.copyOfRange(s0 * 33 + 20, s0 * 33 + 33)
+                        if (!seg.isVoiced && segNfd.contains('\u0348') && '\u0348' !in segIgnored && seg.isRelease) {
+                            val fPhys = M33Contract.denormalizeM33(rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33))
+                            fPhys[20] = max(fPhys[20], 920f)
+                            fPhys[21] = max(fPhys[21], 0.085f)
+                            fPhys[22] = max(fPhys[22], 0.085f)
+                            fPhys[23] = max(fPhys[23], 0.024f)
+                            fPhys[25] = min(fPhys[25], -0.06f)
+                            if (pf32[s0 * 32 + 12] >= 0.5f) {
+                                fPhys[30] = max(fPhys[30], 0.075f)
+                            }
+                            val fNorm = M33Contract.normalizeM33(fPhys)
+                            System.arraycopy(fNorm, 20, srcPose, 0, 13)
+                        }
                         val src13 = FloatArray(span * 13)
                         val pin13 = FloatArray(span * 13)
                         for (r in 0 until span) {
-                            System.arraycopy(rawBase33, s0 * 33 + 20, src13, r * 13, 13)
+                            System.arraycopy(srcPose, 0, src13, r * 13, 13)
                             for (c in 0 until 13) pin13[r * 13 + c] = bellS[r]
                         }
                         deferredSrcPins.add(DeferredSrcPin(s0, s1, src13, pin13))
@@ -2810,6 +3008,14 @@ class CoreSynthesisPipeline(
                 val nVal = m33NormOut[base + j].coerceIn(-1f, 1f)
                 physFlat[base + j] = 0.5f * (nVal + 1f) * (M33Contract.M33_MAX[j] - M33Contract.M33_MIN[j]) + M33Contract.M33_MIN[j]
             }
+            if (unvDynPrCap50[t]) {
+                physFlat[base + 20] = min(physFlat[base + 20], 890f)
+            }
+            if (fvPostAspG50[t] > 1e-3f) {
+                physFlat[base + 30] = max(physFlat[base + 30], fvPostAspG50[t])
+                physFlat[base + 23] = max(physFlat[base + 23], 0.062f)
+                physFlat[base + 5] = max(physFlat[base + 5], 0.36f)
+            }
             if (velicW[t] > 1e-4f) {
                 val targetVo = min(physFlat[base + 7], -0.09f)
                 physFlat[base + 7] += velicW[t] * (targetVo - physFlat[base + 7])
@@ -2978,6 +3184,26 @@ class CoreSynthesisPipeline(
             f0Hz[t] = nextF0.toFloat()
             m33Phys[base + 20] = nextPr.toFloat()
         }
+    }
+
+    private suspend fun predictOralMinArea4(tract2AreaFile: File, pose20Norm: FloatArray): Float {
+        var minArea = 0f
+        sessionManager.withSession(tract2AreaFile, intraOpThreads = 1) { env, sess ->
+            val inT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pose20Norm), longArrayOf(1, 1, 20))
+            try {
+                sess.run(mapOf("tract20_norm" to inT)).use { res ->
+                    val arr = readFloatTensor(res, "area_cm2")
+                    var cur = Float.POSITIVE_INFINITY
+                    for (z in 0 until min(4, arr.size)) {
+                        if (arr[z].isFinite()) cur = min(cur, arr[z])
+                    }
+                    minArea = if (cur.isFinite()) cur else 0f
+                }
+            } finally {
+                inT.close()
+            }
+        }
+        return minArea
     }
 
     private suspend fun predictAreaZone(tract2AreaFile: File, pose20Norm: FloatArray, zone: Int): Float =
@@ -3554,6 +3780,104 @@ class CoreSynthesisPipeline(
                 if (m33Out[base + 20] > 0f) {
                     if (flutter > 0f) m33Out[base + 26] = max(m33Out[base + 26], flutter)
                     if (shimmer > 0f) m33Out[base + 32] = max(m33Out[base + 32], shimmer)
+                }
+            }
+        }
+
+        internal fun raisedCosineBell200(length: Int, targetU: Float): FloatArray {
+            if (length <= 0) return FloatArray(0)
+            if (length == 1) return floatArrayOf(1f)
+            if (length == 2) {
+                val u0 = targetU.coerceIn(0f, 1f).toDouble()
+                val w0 = 1.0 - 0.5 * u0
+                val w1 = 0.5 + 0.5 * u0
+                val mx = max(w0, w1).coerceAtLeast(1e-8)
+                return floatArrayOf((w0 / mx).toFloat(), (w1 / mx).toFloat())
+            }
+            val eps = 0.5 / (length - 1).toDouble()
+            val u0 = targetU.toDouble().coerceIn(eps, 1.0 - eps)
+            val w = DoubleArray(length) { idx ->
+                val u = idx.toDouble() / (length - 1).toDouble()
+                if (u <= u0) {
+                    0.5 * (1.0 - cos(PI * (u / u0)))
+                } else {
+                    0.5 * (1.0 - cos(PI * ((1.0 - u) / (1.0 - u0))))
+                }
+            }
+            w[0] = 0.0
+            w[length - 1] = 0.0
+            when {
+                targetU <= 1e-6f -> w[0] = 1.0
+                targetU >= 1f - 1e-6f -> w[length - 1] = 1.0
+                else -> {
+                    val peakIdx = round(u0 * (length - 1)).toInt().coerceIn(1, length - 2)
+                    val peakVal = w[peakIdx]
+                    if (peakVal > 1e-8) {
+                        for (i in w.indices) w[i] = min(1.0, w[i] / peakVal)
+                    }
+                    w[peakIdx] = 1.0
+                }
+            }
+            return FloatArray(length) { i -> w[i].toFloat() }
+        }
+
+        internal fun applyBellOverlaysTo50Hz(
+            m33Out: FloatArray,
+            f0Out: FloatArray,
+            spans: List<AnnotationSpanInput>,
+            nIn: Int,
+            sampleIdx50: IntArray,
+        ) {
+            val n50 = sampleIdx50.size
+            if (n50 <= 0 || nIn <= 0) return
+            val tol = 1e-3f
+            for (span in spans) {
+                val a = span.startFrame.coerceIn(0, nIn)
+                val b = span.endFrame.coerceIn(a, nIn)
+                if (b <= a) continue
+                val hasBell = span.m27Target.isNotEmpty() || span.m27Delta.isNotEmpty() ||
+                    span.t19Target.isNotEmpty() || span.t19Delta.isNotEmpty()
+                if (!hasBell) continue
+                val bell = raisedCosineBell200(b - a, span.targetU)
+                var peakRel = 0
+                for (k in 1 until bell.size) if (bell[k] > bell[peakRel]) peakRel = k
+                val peakAbs = a + peakRel
+                val peakT50 = (0 until n50).minByOrNull { abs(sampleIdx50[it] - peakAbs) } ?: 0
+
+                val peakM33 = FloatArray(33) { j -> m33Out[peakT50 * 33 + j] }
+                val (deltaM33, deltaF0) = ProsodyLogicHelpers.computeBellDeltaM33AndF0(
+                    m33AtPeak = peakM33,
+                    f0AtPeak = f0Out[peakT50],
+                    m27Target = span.m27Target,
+                    m27Delta = span.m27Delta,
+                    t19Target = span.t19Target,
+                    t19Delta = span.t19Delta,
+                )
+                for (j in 0 until 33) {
+                    if (deltaM33[j] == 0f) continue
+                    val peakVal = peakM33[j] + deltaM33[j]
+                    val lo = M33Contract.M33_MIN[j]
+                    val hi = M33Contract.M33_MAX[j]
+                    require(peakVal >= lo - tol && peakVal <= hi + tol) {
+                        "微调峰值帧 M33[$j] ($peakVal) 超出合法范围 [$lo, $hi]"
+                    }
+                }
+                if (deltaF0 != 0f) {
+                    val peakF0 = f0Out[peakT50] + deltaF0
+                    val loF0 = M33Contract.F0_WIDE_MIN_HZ.toFloat()
+                    val hiF0 = M33Contract.F0_SYNTH_MAX_HZ.toFloat()
+                    require(peakF0 >= loF0 - tol && peakF0 <= hiF0 + tol) {
+                        "微调峰值帧 F0 ($peakF0 Hz) 超出合法范围 [$loF0, $hiF0]"
+                    }
+                }
+                for (t in 0 until n50) {
+                    val s = sampleIdx50[t]
+                    if (s < a || s >= b) continue
+                    val bw = bell[s - a]
+                    for (j in 0 until 33) m33Out[t * 33 + j] += bw * deltaM33[j]
+                    if (deltaF0 != 0f) {
+                        f0Out[t] = (f0Out[t] + bw * deltaF0).coerceIn(20f, M33Contract.F0_SYNTH_MAX_HZ.toFloat())
+                    }
                 }
             }
         }

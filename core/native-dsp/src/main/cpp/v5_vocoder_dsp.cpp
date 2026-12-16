@@ -1519,6 +1519,7 @@ std::vector<float> synthesizeTract2VoxV5Post(
     if (f0HzOrNull != nullptr) {
         lmVec = applyMidHighF0HarmonicValleyGuard24k(lmVec.data(), excStft.excLogMag.data(), m33Norm, f0HzOrNull, voiced, T, F);
     }
+    nlmVec = applyV5NoiseSpikeGuard24k(nlmVec.data(), m33Norm, voiced, T, F);
 
     std::vector<double> specRe(totalBins), specIm(totalBins);
     for (size_t idx = 0; idx < totalBins; ++idx) {
@@ -1797,6 +1798,8 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
         }
     }
 
+    nlmClean = applyV5NoiseSpikeGuard24k(nlmClean.data(), m33Norm, voiced, T, F);
+
     const std::vector<float> wavNoi = tdMinphaseFirNoiseFilter(nlmClean.data(), F, nWb, nWbLen, params);
     if (static_cast<int>(wavNoi.size()) < L) return {};
     const std::vector<double> v24k = interp1dAlignFalse(vClip.data(), T, L);
@@ -1812,6 +1815,107 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
 
     applyV5AerodynamicSilenceGate24k(wav24k, m33Norm, voiced, T);
     return wav24k;
+}
+
+std::vector<float> applyV5NoiseSpikeGuard24k(
+    const float* nlmV5,
+    const float* m33Norm,
+    const float* voiced,
+    int T,
+    int frames
+) {
+    const size_t total = static_cast<size_t>(kV5NBins) * static_cast<size_t>(std::max(0, frames));
+    if (nlmV5 == nullptr || total == 0) return {};
+    std::vector<float> origVec(nlmV5, nlmV5 + total);
+    if (m33Norm == nullptr || voiced == nullptr || T <= 0 || frames <= 0) {
+        return origVec;
+    }
+
+    const int F = frames;
+    std::vector<uint8_t> isModalVoiced(static_cast<size_t>(F), 0);
+    bool anyModalMid = false;
+    for (int f = 0; f < F; ++f) {
+        const int tIdx = std::min(
+            T - 1,
+            static_cast<int>((static_cast<int64_t>(f) * static_cast<int64_t>(T)) / static_cast<int64_t>(F))
+        );
+        const size_t base = static_cast<size_t>(tIdx) * 33;
+        const float aspNorm = std::max(-1.0f, std::min(1.0f, m33Norm[base + 30]));
+        const float caNorm = std::max(-1.0f, std::min(1.0f, m33Norm[base + 23]));
+        const float aspG = 0.5f * (aspNorm + 1.0f);
+        const float ca = 0.25f * caNorm;
+        if (voiced[tIdx] > 0.5f && aspG < 0.25f && ca < 0.055f) {
+            isModalVoiced[static_cast<size_t>(f)] = 1;
+            if (f >= 1 && f <= F - 2) anyModalMid = true;
+        }
+    }
+
+    constexpr int rad = kV5NoiseSpikeRad;
+    constexpr int winLen = 2 * rad + 1;
+    float win[winLen];
+    std::vector<float> nlm1(total);
+    bool changed = false;
+
+    for (int f = 0; f < F; ++f) {
+        const float cap = isModalVoiced[static_cast<size_t>(f)]
+            ? kV5NoiseVoicedFreqCap
+            : kV5NoiseAllFreqCap;
+        for (int b = 0; b < kV5NBins; ++b) {
+            for (int k = 0; k < winLen; ++k) {
+                const int bi = clampI(b + k - rad, 0, kV5NBins - 1);
+                win[k] = nlmV5[static_cast<size_t>(bi) * static_cast<size_t>(F) + static_cast<size_t>(f)];
+            }
+            for (int i = 1; i < winLen; ++i) {
+                const float key = win[i];
+                int j = i - 1;
+                while (j >= 0 && win[j] > key) {
+                    win[j + 1] = win[j];
+                    --j;
+                }
+                win[j + 1] = key;
+            }
+            const float med = win[rad];
+            const size_t idx = static_cast<size_t>(b) * static_cast<size_t>(F) + static_cast<size_t>(f);
+            const float orig = nlmV5[idx];
+            const float lim = med + cap;
+            const float clamped = (orig < lim) ? orig : lim;
+            nlm1[idx] = clamped;
+            if (clamped != orig) changed = true;
+        }
+    }
+
+    std::vector<float> out = std::move(nlm1);
+    if (F >= 3 && anyModalMid) {
+        std::vector<float> nlm2 = out;
+        for (int f = 1; f < F - 1; ++f) {
+            if (!isModalVoiced[static_cast<size_t>(f)]) continue;
+            for (int b = 0; b < kV5NBins; ++b) {
+                const size_t rowOff = static_cast<size_t>(b) * static_cast<size_t>(F);
+                const float left = out[rowOff + static_cast<size_t>(f - 1)];
+                const float right = out[rowOff + static_cast<size_t>(f + 1)];
+                const float nbrMax = (left > right) ? left : right;
+                const float lim = nbrMax + kV5NoiseVoicedTimeCap;
+                const float cur = out[rowOff + static_cast<size_t>(f)];
+                if (cur > lim) {
+                    nlm2[rowOff + static_cast<size_t>(f)] = lim;
+                    changed = true;
+                }
+            }
+        }
+        out = std::move(nlm2);
+    }
+
+    const float knee = kV5NoiseSoftKnee;
+    const float span = kV5NoiseSoftCap - kV5NoiseSoftKnee;
+    for (size_t i = 0; i < total; ++i) {
+        const float v = out[i];
+        if (v > knee) {
+            out[i] = knee + span * std::tanh((v - knee) / span);
+            changed = true;
+        }
+    }
+
+    return changed ? out : origVec;
 }
 
 }  // namespace voxfigura

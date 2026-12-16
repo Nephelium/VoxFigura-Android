@@ -424,4 +424,112 @@ class VtlAndSynthesisHelpersTest {
         assertEquals(60.0, ProsodyLogicHelpers.adjustTrillDurationMs("ɾ", 60.0, 1.0), 1e-6)
         assertEquals(60.0, ProsodyLogicHelpers.adjustTrillDurationMs("r̞", 60.0, 1.0), 1e-6)
     }
+
+    @Test
+    fun `raisedCosineBell200 and applyBellOverlaysTo50Hz match bell_overlay specification and bounds`() {
+        val bell2Mid = CoreSynthesisPipeline.raisedCosineBell200(2, 0.5f)
+        assertEquals(2, bell2Mid.size)
+        assertEquals(1.0f, maxOf(bell2Mid[0], bell2Mid[1]), 1e-6f)
+        assertTrue("Expected both frames of len=2 bell to be > 0.5, got ${bell2Mid.toList()}", bell2Mid[0] > 0.5f && bell2Mid[1] > 0.5f)
+
+        val bell2Left = CoreSynthesisPipeline.raisedCosineBell200(2, 0.0f)
+        assertEquals(1.0f, bell2Left[0], 1e-6f)
+        assertEquals(0.5f, bell2Left[1], 1e-6f)
+
+        val bell2Right = CoreSynthesisPipeline.raisedCosineBell200(2, 1.0f)
+        assertEquals(0.5f, bell2Right[0], 1e-6f)
+        assertEquals(1.0f, bell2Right[1], 1e-6f)
+
+        val bell5 = CoreSynthesisPipeline.raisedCosineBell200(5, 0.5f)
+        assertEquals(5, bell5.size)
+        assertEquals(0.0f, bell5[0], 1e-6f)
+        assertEquals(1.0f, bell5[2], 1e-6f)
+        assertEquals(0.0f, bell5[4], 1e-6f)
+
+        val n50 = 6
+        val sampleIdx50 = IntArray(n50) { it * 4 } // 0, 4, 8, 12, 16, 20 in 200 Hz
+        val m33Out = FloatArray(n50 * 33) { idx -> M33Contract.M33_NEUTRAL[idx % 33] }
+        val f0Out = FloatArray(n50) { 150f }
+        val baseVo = m33Out[2 * 33 + 7]
+        val validSpan = AnnotationSpanInput(
+            startFrame = 4,
+            endFrame = 17,
+            startSample = 960,
+            endSample = 4080,
+            ipa = "a",
+            phase = "normal",
+            targetU = 0.5f,
+            m27Target = mapOf(17 to 220f),
+            m27Delta = mapOf(7 to 0.25f),
+        )
+        CoreSynthesisPipeline.applyBellOverlaysTo50Hz(m33Out, f0Out, listOf(validSpan), nIn = 24, sampleIdx50 = sampleIdx50)
+        assertEquals(baseVo, m33Out[0 * 33 + 7], 1e-6f)
+        assertEquals(baseVo, m33Out[5 * 33 + 7], 1e-6f)
+        assertTrue("Expected VO bell uplift near peak, got ${m33Out[2 * 33 + 7]} vs $baseVo", m33Out[2 * 33 + 7] > baseVo + 0.18f)
+        assertTrue("Expected F0 bell uplift near 220 Hz, got ${f0Out[2]}", f0Out[2] > 200f)
+
+        var threwM33 = false
+        try {
+            val badM33 = AnnotationSpanInput(0, 12, 0, 2880, "a", "normal", m27Target = mapOf(7 to 99f))
+            CoreSynthesisPipeline.applyBellOverlaysTo50Hz(m33Out.copyOf(), f0Out.copyOf(), listOf(badM33), nIn = 24, sampleIdx50 = sampleIdx50)
+        } catch (_: IllegalArgumentException) {
+            threwM33 = true
+        }
+        assertTrue("Expected out-of-range M33 peak to throw IllegalArgumentException", threwM33)
+
+        var threwF0 = false
+        try {
+            val badF0 = AnnotationSpanInput(0, 12, 0, 2880, "a", "normal", m27Target = mapOf(17 to 4000f))
+            CoreSynthesisPipeline.applyBellOverlaysTo50Hz(m33Out.copyOf(), f0Out.copyOf(), listOf(badF0), nIn = 24, sampleIdx50 = sampleIdx50)
+        } catch (_: IllegalArgumentException) {
+            threwF0 = true
+        }
+        assertTrue("Expected out-of-range F0 peak (> 3200 Hz) to throw IllegalArgumentException", threwF0)
+    }
+
+    @Test
+    fun `CanonicalM33PoseBank synthesizes fricativized vowels and Recasens DAC tie-bar consonants`() {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
+        var bankFile: File? = null
+        while (dir != null) {
+            val cand = File(dir, "app/src/main/assets/voxfigura/acoustic/canonical-m33-poses-narrow.json")
+            if (cand.isFile) {
+                bankFile = cand
+                break
+            }
+            dir = dir.parentFile
+        }
+        assumeTrue("Staged canonical-m33-poses-narrow.json required for unit test", bankFile != null)
+        val bank = CanonicalM33PoseBank.loadPoseBankFromJson(bankFile!!.readText(Charsets.UTF_8))
+
+        val iz = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "iᶽ"))
+        assertTrue("Expected voiced fricativized iᶽ RA >= 0.65, got ${iz[25]}", iz[25] >= 0.65f)
+        assertTrue("Expected voiced fricativized iᶽ ASP_G >= 0.099, got ${iz[30]}", iz[30] >= 0.099f)
+
+        val izTie = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "i\u0361ʑ"))
+        assertTrue("Expected tie-bar fricativized i͡ʑ ASP_G >= 0.139, got ${izTie[30]}", izTie[30] >= 0.139f)
+
+        val uv = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "uᵛ"))
+        assertTrue("Expected labiodental fricativized uᵛ LD <= 0.40, got ${uv[5]}", uv[5] <= 0.40f)
+        assertTrue("Expected labiodental fricativized uᵛ CA >= 0.06, got ${uv[23]}", uv[23] >= 0.06f)
+        assertTrue("Expected labiodental fricativized uᵛ ASP_G >= 0.50, got ${uv[30]}", uv[30] >= 0.50f)
+
+        // Exercise OOV tie-bar synthesis path ("k͡b" is not in canonical pose bank)
+        assertFalse("k\u0361b" in bank.posesNorm)
+        val bPose = CanonicalM33PoseBank.lookupPoseNormSync(bank, "b")
+        val kPose = CanonicalM33PoseBank.lookupPoseNormSync(bank, "k")
+        val kbPose = CanonicalM33PoseBank.lookupPoseNormSync(bank, "k\u0361b")
+        val midLd = 0.5f * (bPose[5] + kPose[5])
+        assertTrue(
+            "Expected OOV k͡b LD (${kbPose[5]}) strictly closer to labial b (${bPose[5]}) than midpoint ($midLd)",
+            abs(kbPose[5] - bPose[5]) < abs(midLd - bPose[5]),
+        )
+        val midTcy = 0.5f * (bPose[9] + kPose[9])
+        assertTrue(
+            "Expected OOV k͡b TCY (${kbPose[9]}) strictly closer to velar k (${kPose[9]}) than midpoint ($midTcy)",
+            abs(kbPose[9] - kPose[9]) < abs(midTcy - kPose[9]),
+        )
+        // Voiceless limb 'k' dominates source13 over voiced 'b'
+        assertEquals(kPose[25], kbPose[25], 1e-6f)
+    }
 }

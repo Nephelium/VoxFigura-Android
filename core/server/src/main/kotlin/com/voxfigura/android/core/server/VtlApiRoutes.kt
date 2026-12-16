@@ -712,6 +712,9 @@ internal fun Route.registerVtlApiRoutes(
         }
 
         val poseSource = obj["pose_source"].stringOrNull()
+        val bellModulated = obj["bell_modulated"].booleanOrNull() ?: false
+        val trillModulated = obj["trill_modulated"].booleanOrNull() ?: false
+        val hasSegmentEdits = obj["segment_edits"].asJsonArrayOrNull() != null
 
         val spansArr = obj["segment_edits"].asJsonArrayOrNull() ?: obj["articulation_spans"].asJsonArrayOrNull()
         val parsedSpans = if (spansArr != null) {
@@ -894,6 +897,9 @@ internal fun Route.registerVtlApiRoutes(
             referenceM33Voiced50hz = refVoiced50,
             referenceInpaint = refInpaint,
             inpaintSpans = inpaintSpans,
+            bellModulated = bellModulated,
+            trillModulated = trillModulated,
+            hasSegmentEdits = hasSegmentEdits,
         )
         val solved = withContext(heavyDispatcher) {
             synthesisPipeline.solveAnnotationTrajectory(req)

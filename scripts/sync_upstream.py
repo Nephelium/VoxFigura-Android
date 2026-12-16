@@ -79,20 +79,11 @@ _SPEAKER_META_CACHE: dict[tuple[Path, str], bytes] = {}
 
 
 def read_speaker_meta_bytes(upstream: Path, speaker: str) -> bytes:
-    """Read upstream VTL speaker metadata snapshot without mutating the read-only upstream repo."""
+    """Generate fresh upstream VTL speaker metadata read-only; fall back to prewarm snapshots only on failure."""
     key = (upstream.resolve(), speaker)
     cached = _SPEAKER_META_CACHE.get(key)
     if cached is not None:
         return cached
-    for candidate in (
-        upstream / "public" / "prewarm" / f"meta_{speaker}.json",
-        upstream / "dist-public" / "prewarm" / f"meta_{speaker}.json",
-        upstream / "dist-public-engine" / "prewarm" / f"meta_{speaker}.json",
-    ):
-        if candidate.is_file():
-            data = candidate.read_bytes()
-            _SPEAKER_META_CACHE[key] = data
-            return data
     helper_code = (
         "import json, sys; "
         "from pathlib import Path; "
@@ -103,11 +94,23 @@ def read_speaker_meta_bytes(upstream: Path, speaker: str) -> bytes:
         "meta = DenseEngineManager().metadata(spk); "
         "sys.stdout.buffer.write(json.dumps(meta, ensure_ascii=False).encode('utf-8'))"
     )
-    data = subprocess.check_output(
-        [sys.executable, "-B", "-X", "utf8", "-c", helper_code, str(upstream), speaker],
-    )
-    _SPEAKER_META_CACHE[key] = data
-    return data
+    try:
+        data = subprocess.check_output(
+            [sys.executable, "-B", "-X", "utf8", "-c", helper_code, str(upstream), speaker],
+        )
+        _SPEAKER_META_CACHE[key] = data
+        return data
+    except Exception:
+        for candidate in (
+            upstream / "public" / "prewarm" / f"meta_{speaker}.json",
+            upstream / "dist-public" / "prewarm" / f"meta_{speaker}.json",
+            upstream / "dist-public-engine" / "prewarm" / f"meta_{speaker}.json",
+        ):
+            if candidate.is_file():
+                data = candidate.read_bytes()
+                _SPEAKER_META_CACHE[key] = data
+                return data
+        raise
 
 
 def copy_deterministic_file(src: Path, dst: Path, compress_gz: bool = False) -> tuple[int, str]:

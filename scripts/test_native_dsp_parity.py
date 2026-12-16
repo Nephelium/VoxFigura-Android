@@ -132,6 +132,14 @@ HOST_EXPORT void host_apply_low_f0_anchor(
     for (size_t i = 0; i < res.size(); ++i) out_lm[i] = res[i];
 }
 
+HOST_EXPORT void host_apply_v5_noise_spike_guard_24k(
+    const float* nlm_v5, const float* m33_norm, const float* voiced,
+    int T, int frames, float* out_nlm
+) {
+    auto res = voxfigura::applyV5NoiseSpikeGuard24k(nlm_v5, m33_norm, voiced, T, frames);
+    for (size_t i = 0; i < res.size(); ++i) out_nlm[i] = res[i];
+}
+
 HOST_EXPORT void host_v5_post(
     const float* m33_norm, const float* voiced, const float* f0_hz, int T, int frames,
     const float* exc_lm, const float* exc_cos, const float* exc_sin,
@@ -312,6 +320,7 @@ def setup_ctypes(lib: C.CDLL) -> None:
     lib.host_build_low_creak_probe.argtypes = [f32p, f32p, f32p, C.c_int, f32p, f32p]
     lib.host_build_high_f0_probe.argtypes = [f32p, f32p, f32p, C.c_int, f32p]
     lib.host_apply_low_f0_anchor.argtypes = [f32p, f32p, f32p, f32p, C.c_int, C.c_int, f32p]
+    lib.host_apply_v5_noise_spike_guard_24k.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p]
     lib.host_v5_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p]
     lib.host_v5_wide_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p, f32p, f32p, f32p, C.c_int, C.c_void_p, f32p]
     lib.host_phonation_morph.argtypes = [f32p, f32p, f32p, C.c_int, C.c_void_p, C.c_int, f64p, f64p, f32p, f32p, f32p, f32p]
@@ -543,7 +552,35 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
         corr = float(np.corrcoef(cpp_wav, py_wav)[0, 1])
         print(f"  [{label}] max_err={max_err:.3e}, rms_err={rms_err:.3e}, corr={corr:.8f}")
         assert max_err < 5e-4 and rms_err < 5e-5 and corr > 0.99999, f"Parity failure in {label}"
-    print("[Suite 2 PASS] All 4 V5 vocoder regimes match upstream Python")
+
+    # Direct parity check for applyV5NoiseSpikeGuard24k (clean bit-exact, modal spikes, breathy/unvoiced exempt, whistle soft-knee)
+    T_sg, F_sg = 8, 16
+    m33_sg = np.zeros((T_sg, 33), dtype=np.float32)
+    m33_sg[:, 30] = -1.0  # ASP_G = 0.0
+    m33_sg[:, 23] = 0.0   # CA = 0.0
+    v_sg = np.ones(T_sg, dtype=np.float32)
+    v_sg[0:2] = 0.0
+    m33_sg[5, 30] = 0.0   # breathy ASP_G = 0.5
+    m33_sg[5, 23] = 0.32  # CA = 0.08
+
+    clean_nlm = np.full((513, F_sg), -2.0, dtype=np.float32)
+    cpp_clean = np.empty_like(clean_nlm)
+    lib.host_apply_v5_noise_spike_guard_24k(clean_nlm, m33_sg, v_sg, T_sg, F_sg, cpp_clean)
+    assert np.array_equal(cpp_clean, clean_nlm), "Clean noise_log_mag must stay bit-identical"
+
+    spiked = clean_nlm.copy()
+    spiked[100, 6] = 2.0      # isolated single-bin modal spike
+    spiked[50, 7] = -0.8      # single-frame modal temporal jump (+1.2 > 0.70)
+    spiked[50, 10] = -0.8     # breathy frame (exempt from Pass 2 temporal clamp)
+    spiked[200:212, 10] = 2.46  # 12-bin narrowband whistle (+21.4 dB)
+    cpp_spiked = np.empty_like(spiked)
+    lib.host_apply_v5_noise_spike_guard_24k(spiked, m33_sg, v_sg, T_sg, F_sg, cpp_spiked)
+    py_spiked = py_rt._apply_v5_noise_spike_guard_24k(spiked, m33_sg, v_sg)
+    sg_err = float(np.max(np.abs(cpp_spiked - py_spiked)))
+    assert sg_err < 1e-6, f"applyV5NoiseSpikeGuard24k parity mismatch: {sg_err}"
+    assert np.all(cpp_spiked[200:212, 10] > -0.15) and np.all(cpp_spiked[200:212, 10] <= 0.2001)
+    print(f"  [NoiseSpikeGuard24k] max_err={sg_err:.3e}, whistle_clamped_max={float(np.max(cpp_spiked[200:212, 10])):.4f}")
+    print("[Suite 2 PASS] All 4 V5 vocoder regimes + NoiseSpikeGuard24k match upstream Python")
 
 
 def verify_phonation_morph(lib: C.CDLL) -> None:

@@ -95,4 +95,28 @@ class DeviceProfileTest {
         assertEquals("portrait", parsed["defaultOrientation"]?.jsonPrimitive?.content)
         assertNull(parsed["tempOrientation"]?.let { if (it.toString() == "null") null else it })
     }
+
+    @Test
+    fun `soft keyboard shrink preserves portrait orientation and serializes imeOpen`() {
+        val profile = DeviceProfileCalculator.compute(
+            smallestWidthDp = 390,
+            windowWidthDp = 390,
+            windowHeightDp = 360,
+            defaultOrientation = OrientationMode.PORTRAIT,
+            tempOrientation = null,
+            safeBottomDp = 24f,
+            imeBottomDp = 310f,
+            imeOpen = true,
+            unshrunkHeightDp = 844,
+        )
+        assertEquals(FormFactor.PHONE, profile.formFactor)
+        assertEquals("portrait", profile.orientation)
+        assertEquals(PhoneSizeTier.STANDARD, profile.sizeTier)
+        assertEquals(true, profile.imeOpen)
+
+        val parsed = json.parseToJsonElement(profile.toJson()).jsonObject
+        assertEquals("portrait", parsed["orientation"]?.jsonPrimitive?.content)
+        assertEquals("true", parsed["imeOpen"]?.jsonPrimitive?.content)
+        assertEquals("310.0", parsed["imeBottomDp"]?.jsonPrimitive?.content)
+    }
 }

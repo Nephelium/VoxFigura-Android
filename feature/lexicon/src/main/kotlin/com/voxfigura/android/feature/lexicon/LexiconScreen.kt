@@ -135,8 +135,9 @@ fun LexiconScreen(
                     }
                 }
                 LexiconGroup.HISTORICAL -> {
-                    val targetSchemes = if (historical.isNotEmpty()) {
-                        historical.map { it.id }
+                    val visibleHistorical = historical.filter { !it.hiddenByDefault && it.epistemicTier != "experimental" }
+                    val targetSchemes = if (visibleHistorical.isNotEmpty()) {
+                        visibleHistorical.map { it.id }
                     } else {
                         listOf("pboc", "sagart2019-oc", "schuessler-oc", "zhengzhang", "panwuyun", "high-tang", "zhongyuan")
                     }
@@ -251,7 +252,7 @@ fun LexiconScreen(
 
         VoxSectionHeader(
             title = "词库已就绪 · 现代方言 / 古汉语 / 多语",
-            trailing = "${dialects.count { !it.catalogOnly }} 方言 · ${historical.size} 古音",
+            trailing = "${dialects.count { !it.catalogOnly }} 方言 · ${historical.count { !it.hiddenByDefault && it.epistemicTier != "experimental" }} 古音",
         )
 
         if (errorMsg != null) {

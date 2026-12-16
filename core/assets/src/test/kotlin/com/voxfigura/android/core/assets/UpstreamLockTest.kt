@@ -36,6 +36,7 @@ class UpstreamLockTest {
         assertTrue(manifest.bundled.any { it.targetRel == "anatomy/registered-head.json" })
         assertTrue(manifest.bundled.any { it.targetRel == "licenses/VTL-LICENSE.txt" })
         assertTrue(manifest.bundled.any { it.targetRel == "dicts/sinitic-dialects-v1/beida-18.tsv.vfgz" })
+        assertTrue(manifest.bundled.any { it.targetRel == "dicts/mc-qieyun-v1/schemes/yec-en-hua.tsv.vfgz" })
         assertTrue(manifest.bundled.any { it.targetRel == "licenses/beidasinitic-cc-by-4.0.txt" })
     }
 

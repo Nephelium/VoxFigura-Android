@@ -121,6 +121,36 @@ fun AppUpdateSheet(
                         )
                     }
                 }
+                val isGithubSourceActive = ui.sourceMode == UpdateSourceMode.GITHUB ||
+                    (ui.sourceMode == UpdateSourceMode.AUTO &&
+                        ui.lastCheck?.release?.sourceLabel?.contains("GitHub", ignoreCase = true) == true)
+                if (isGithubSourceActive) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "中国大陆直连 GitHub 下载易遇连接重置；如打开失败，可切回官方服务器高速下载。",
+                            style = VoxTheme.type.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (!ui.downloading) {
+                                    updateManager.setSourceMode(UpdateSourceMode.SERVER)
+                                    scope.launch { updateManager.checkForUpdates(manual = true) }
+                                }
+                            },
+                            enabled = !ui.checking && !ui.downloading,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("改用官方服务器", style = VoxTheme.type.label)
+                        }
+                    }
+                }
             }
 
             if (ui.statusMessage != null) {

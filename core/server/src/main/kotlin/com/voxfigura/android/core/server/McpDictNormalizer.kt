@@ -254,9 +254,9 @@ internal object McpDictNormalizer {
         McpPackedSlot(11, "廣韻 · 潘悟雲（2000）擬音", "潘悟雲2000", "", ""),
         McpPackedSlot(12, "廣韻 · 潘悟雲（2013）擬音", "潘悟雲2013", "", ""),
         McpPackedSlot(13, "廣韻 · 潘悟雲（2023）擬音", "潘悟雲2023", "builtin:ltc-panwuyun", "exact"),
-        McpPackedSlot(14, "廣韻 · unt（2026）擬音 RTR", "unt切韻RTR", "builtin:ltc-unt", "exact"),
-        McpPackedSlot(15, "廣韻 · unt（2026）擬音 ATR", "unt切韻ATR", "", ""),
-        McpPackedSlot(16, "廣韻 · unt 通俗擬音", "unt通俗", "", ""),
+        McpPackedSlot(14, "廣韻字表 · unt（2026 切韻擬音 RTR）", "unt切韻RTR", "builtin:ltc-unt", "exact"),
+        McpPackedSlot(15, "廣韻字表 · unt（2026 切韻擬音 ATR）", "unt切韻ATR", "", ""),
+        McpPackedSlot(16, "廣韻字表 · unt（2023 切韻通俗擬音）", "unt通俗", "", ""),
         McpPackedSlot(17, "廣韻 · msoeg 擬音", "msoeg", "builtin:ltc-msoeg", "exact"),
     )
 

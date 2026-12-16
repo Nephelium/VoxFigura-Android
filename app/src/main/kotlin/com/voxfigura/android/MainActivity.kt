@@ -55,6 +55,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
 import java.io.FileInputStream
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -70,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private var tempOrientation: String? = null
     private var lastInsets: WindowInsetsCompat? = null
     private var lastPushedProfileJson: String = ""
+    @Volatile
+    private var cachedProfileJson: String = ""
     private var pageLoaded = false
 
     private var activityResumed = false
@@ -265,6 +268,7 @@ class MainActivity : ComponentActivity() {
 
         if (!pageLoaded) {
             pageLoaded = true
+            cachedProfileJson = computeCurrentProfile().toJson()
             webView.loadUrl("${serverInfo.baseUrl}/?boot=${serverInfo.bootNonce}")
         }
 
@@ -500,6 +504,12 @@ class MainActivity : ComponentActivity() {
         val density = resources.displayMetrics.density.coerceAtLeast(0.5f)
         val wPx = if (::webView.isInitialized && webView.width > 0) webView.width else resources.displayMetrics.widthPixels
         val hPx = if (::webView.isInitialized && webView.height > 0) webView.height else resources.displayMetrics.heightPixels
+        val decorH = window.decorView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val webBottomGapPx = if (::webView.isInitialized && webView.height > 0 && decorH > 0) {
+            (decorH - webView.height).coerceAtLeast(0)
+        } else {
+            0
+        }
         val wDp = (wPx / density).roundToInt().coerceAtLeast(1)
         val hDp = (hPx / density).roundToInt().coerceAtLeast(1)
         val swDp = resources.configuration.smallestScreenWidthDp
@@ -511,9 +521,17 @@ class MainActivity : ComponentActivity() {
         val safeBottom = (sys?.bottom ?: 0) / density
         val safeLeft = (sys?.left ?: 0) / density
         val safeRight = (sys?.right ?: 0) / density
-        val imeBottom = ((ime?.bottom ?: 0) - (sys?.bottom ?: 0)).coerceAtLeast(0) / density
+        val rawImePx = ime?.bottom ?: 0
+        val imeVisible = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true ||
+            rawImePx > (sys?.bottom ?: 0) + (24f * density).roundToInt()
+        val imeOverlapPx = if (imeVisible) (rawImePx - webBottomGapPx).coerceAtLeast(0) else 0
+        val imeBottom = imeOverlapPx / density
+        var unshrunkHeightDp = (max(hPx, hPx + webBottomGapPx) / density).roundToInt().coerceAtLeast(hDp)
+        if (imeVisible && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            unshrunkHeightDp = max(unshrunkHeightDp, wDp + 1)
+        }
 
-        return DeviceProfileCalculator.compute(
+        val profile = DeviceProfileCalculator.compute(
             smallestWidthDp = swDp,
             windowWidthDp = wDp,
             windowHeightDp = hDp,
@@ -524,7 +542,11 @@ class MainActivity : ComponentActivity() {
             safeLeftDp = safeLeft,
             safeRightDp = safeRight,
             imeBottomDp = imeBottom,
+            imeOpen = imeVisible,
+            unshrunkHeightDp = unshrunkHeightDp,
         )
+        cachedProfileJson = profile.toJson()
+        return profile
     }
 
     private fun pushDeviceProfileToJs(force: Boolean) {
@@ -608,7 +630,15 @@ class MainActivity : ComponentActivity() {
 
     private inner class VoxFiguraAndroidBridge {
         @JavascriptInterface
-        fun getDeviceProfile(): String = computeCurrentProfile().toJson()
+        fun getDeviceProfile(): String = cachedProfileJson.ifEmpty {
+            DeviceProfileCalculator.compute(
+                smallestWidthDp = resources.configuration.smallestScreenWidthDp,
+                windowWidthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density.coerceAtLeast(0.5f)).roundToInt(),
+                windowHeightDp = (resources.displayMetrics.heightPixels / resources.displayMetrics.density.coerceAtLeast(0.5f)).roundToInt(),
+                defaultOrientation = defaultOrientation,
+                tempOrientation = tempOrientation,
+            ).toJson()
+        }
 
         @JavascriptInterface
         fun setDefaultOrientation(mode: String) {

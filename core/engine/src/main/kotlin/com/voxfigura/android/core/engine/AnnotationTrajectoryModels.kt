@@ -53,6 +53,9 @@ data class AnnotationTrajectoryRequest(
     val referenceM33Voiced50hz: FloatArray? = null,
     val referenceInpaint: Boolean = false,
     val inpaintSpans: List<Pair<Int, Int>> = emptyList(),
+    val bellModulated: Boolean = false,
+    val trillModulated: Boolean = false,
+    val hasSegmentEdits: Boolean = false,
 )
 
 data class AnnotationTrajectoryResult(

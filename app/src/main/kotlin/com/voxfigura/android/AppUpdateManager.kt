@@ -35,8 +35,8 @@ import java.util.Locale
 
 enum class UpdateSourceMode(val wire: String, val label: String) {
     AUTO("auto", "自动双源"),
-    SERVER("server", "官方服务器"),
-    GITHUB("github", "GitHub"),
+    SERVER("server", "官方服务器（国内推荐）"),
+    GITHUB("github", "GitHub（海外 / 代理）"),
     ;
 
     companion object {

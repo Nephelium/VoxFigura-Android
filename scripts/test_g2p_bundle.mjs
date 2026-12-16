@@ -104,13 +104,24 @@ assert.deepStrictEqual(
   'catalogOnly beida-18 must return empty per-char results for free-sentence lookup',
 );
 
-// 4. Historical Chinese (Zhengzhang & NullI/PBOC)
+// 4. Historical Chinese (Zhengzhang, NullI/PBOC, unt 2026 RTR & hidden experimental yec-en-hua)
 const zhengLex = await api.g2p.loadHistoricalChineseDictionary('zhengzhang');
 const zhengHits = api.g2p.lookupHistoricalChineseHanRun('天', zhengLex);
 assert.ok(zhengHits && zhengHits.length > 0 && zhengHits[0].length > 0, 'Historical Zhengzhang lookup failed');
 const pbocLex = await api.g2p.loadHistoricalChineseDictionary('pboc');
 const pbocHits = api.g2p.lookupHistoricalChineseHanRun('天', pbocLex);
 assert.ok(pbocHits && pbocHits.length > 0 && pbocHits[0].length > 0, 'Historical NullI (PBOC) lookup failed');
+const histSchemes = Array.from(api.g2p.HISTORICAL_CHINESE_SCHEMES);
+const untMeta = histSchemes.find((s) => s.id === 'unt');
+assert.ok(untMeta && untMeta.epistemicTier === 'academic' && untMeta.shortLabel.includes('2026'), `Unexpected unt metadata: ${JSON.stringify(untMeta)}`);
+const yecMeta = histSchemes.find((s) => s.id === 'yec-en-hua');
+assert.ok(
+  yecMeta && yecMeta.hiddenByDefault === true && yecMeta.epistemicTier === 'experimental' && yecMeta.derivationMode === 'speculative',
+  `Unexpected yec-en-hua metadata: ${JSON.stringify(yecMeta)}`,
+);
+const yecLex = await api.g2p.loadHistoricalChineseDictionary('yec-en-hua');
+const yecHits = api.g2p.lookupHistoricalChineseHanRun('天', yecLex);
+assert.ok(yecHits && yecHits.length > 0 && yecHits[0].length > 0, 'Experimental yec-en-hua lookup failed');
 
 // 5. Japanese, Korean, English, Spanish
 const jaEntries = await api.g2p.searchJapaneseWords('あい');

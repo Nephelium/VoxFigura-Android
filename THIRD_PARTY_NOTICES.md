@@ -36,6 +36,7 @@ Phonetic lexicons and dialect tables live as independent aggregated `.tsv.vfgz` 
 - **Beida 18-Dialect CLDF (`sinitic-dialects-v1/beida-18.tsv.vfgz`, `lexibank/beidasinitic` @ `6bb8f57`, derived from Peking University 1964 《汉语方言词汇》)** — `CC BY 4.0` (`licenses/beidasinitic-cc-by-4.0.txt`, catalog-only comparative table)
 - **PBOC, Rime Cantonese, Korean MFA, Sagart-Baxter / Schuessler OC** — `CC BY 4.0`
 - **Chhoetaigi iTaigi (`sinitic-dialects-v1/nan-tw-itaigi.tsv.vfgz`), NK2028** — `CC0 1.0`
+- **NK2028 Qieyun / Historical & Experimental Extrapolations (`mc-qieyun-v1/schemes/*.tsv.vfgz`, including `yec-en-hua.tsv.vfgz` 不通话 / Yec-en-ʻua, derived via `nk2028/tshet-uinh-examples`)** — `MIT`
 - **Sinitic Dialects Aggregated Tables (`nan-tw-taihoa.tsv.vfgz`, `hak-mh.tsv.vfgz`, `wuu-sh.tsv.vfgz`)** — `CC-BY-SA-4.0` (`licenses/sinitic-dialects-attribution.txt`, GPLv3 §5 Mere Aggregation)
 - **OpenCC Data, WikiPron, Shuowen** — `Apache-2.0`
 - **NAIST Japanese Dictionary** — `NAIST-2003`

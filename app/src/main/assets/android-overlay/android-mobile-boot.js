@@ -51,7 +51,9 @@
     root.classList.toggle('vf-size-standard', tier === 'standard');
     root.classList.toggle('vf-size-large', tier === 'large');
 
-    var imeOpen = Number(profile.imeBottomDp || 0) > 80;
+    var imeOpen = profile.imeOpen !== undefined
+      ? Boolean(profile.imeOpen)
+      : (Number(profile.imeBottomDp || 0) > 80);
     root.classList.toggle('vf-ime-open', imeOpen);
 
     root.style.setProperty('--android-safe-top', (Number(profile.safeTopDp || 0)) + 'px');

@@ -52,8 +52,29 @@ object IpaPhonetics32 {
         "\u0303\u0306\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320" +
             "\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346" +
             "\u0347\u0348\u0351\u0357" +
-            "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ"
+            "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ" +
+            "ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡ"
         ).toSet()
+
+    private val FRICATIVE_SUPERSCRIPT_MAP: Map<Char, String> = mapOf(
+        'ᶽ' to "ʑ",
+        'ᶨ' to "ʝ",
+        'ᶝ' to "ɕ",
+        'ᶻ' to "z",
+        'ˢ' to "s",
+        'ᶼ' to "ʐ",
+        'ᶳ' to "ʂ",
+        'ᶾ' to "ʒ",
+        'ᶴ' to "ʃ",
+        'ᵛ' to "v",
+        'ᶠ' to "f",
+        'ᶿ' to "θ",
+        'ᵟ' to "ð",
+        'ᵠ' to "ɸ",
+        'ᵞ' to "ɣ",
+        'ˣ' to "x",
+        'ᵡ' to "χ",
+    )
 
     private val EXTRA_STRIP_CHARS: Set<Char> = setOf(
         '\u0300', '\u0301', '\u0302', '\u0304', '\u030b', '\u030c', '\u030f',
@@ -115,14 +136,14 @@ object IpaPhonetics32 {
 
     val COLLISION_FORCE_REF_DYN: Set<String> = setOf(
         "ʜ", "ⱱ̟",
-        "ɬ", "ɮ", "tɬ", "tɬʰ", "dɮ",
+        "ɬ", "ɮ", "tɬ", "dɮ",
         "ʎ", "ʟ", "ɭ",
-        "q", "qʰ", "ɢ", "c", "cʰ", "ɟ", "kx", "kxʰ",
+        "ɢ", "cʰ", "ɟ", "kx", "kxʰ",
         "ɸ", "β", "β̞", "χ", "ʁ", "ħ", "ʕ", "ʡ",
-        "ʙ", "ʀ", "m̥", "ŋ̊",
+        "ʙ", "ʀ",
     )
 
-    val FORCE_REF_USE_CANONICAL_POSE: Set<String> = setOf("χ")
+    val FORCE_REF_USE_CANONICAL_POSE: Set<String> = setOf("χ", "cʰ")
 
     val DIRECT_CAL_CHARS_NFD: Set<Char> = setOf('\u0348', 'ⁿ', 'ˡ', '\u0303', '\u0324', 'ʱ', 'ʰ', '\u0330')
 
@@ -1060,12 +1081,100 @@ object IpaPhonetics32 {
         return spec
     }
 
+    data class FricativizedVowel(
+        val vowelPart: String,
+        val fricativePart: String,
+        val fricWeight: Float,
+    )
+
+    private fun isPureVowelSpec(sp: Map<String, Float>?): Boolean =
+        sp != null && (sp["is_vowel"] ?: 0f) >= 0.5f && (sp["is_consonant"] ?: 0f) < 0.5f
+
+    private fun isPureFricativeSpec(sp: Map<String, Float>?): Boolean =
+        sp != null &&
+            (sp["manner_fric"] ?: 0f) >= 0.5f &&
+            (sp["manner_stop"] ?: 0f) < 0.5f &&
+            (sp["manner_affric"] ?: 0f) < 0.5f
+
+    fun parseFricativizedVowel(sym: String): FricativizedVowel? {
+        val s = canonicalizeAffricateIpa(sym.trim())
+        if (s.isEmpty()) return null
+        val sNorm = canonicalizeIpaInput(s)
+        if (containsTie(sNorm)) {
+            val parts = splitTieLimbs(sNorm)
+            if (parts.size == 2) {
+                val b1 = parts[0].filter { it !in DIACRITIC_CHARS }.trim()
+                val b2 = parts[1].filter { it !in DIACRITIC_CHARS }.trim()
+                val sp1 = IPA_SPECS[b1]
+                val sp2 = IPA_SPECS[b2]
+                if (isPureVowelSpec(sp1) && isPureFricativeSpec(sp2)) {
+                    return FricativizedVowel(parts[0], parts[1], 0.48f)
+                }
+                if (isPureFricativeSpec(sp1) && isPureVowelSpec(sp2)) {
+                    return FricativizedVowel(parts[1], parts[0], 0.48f)
+                }
+            }
+            return null
+        }
+        val fricChars = sNorm.filter { it in FRICATIVE_SUPERSCRIPT_MAP }
+        if (fricChars.isEmpty()) return null
+        val vowelPart = sNorm.filter { it !in FRICATIVE_SUPERSCRIPT_MAP }.trim()
+        if (vowelPart.isEmpty()) return null
+        val baseV = cleanTiesAndLength(vowelPart).filter { it !in DIACRITIC_CHARS }
+        val spBase = IPA_SPECS[baseV]
+        if (!isPureVowelSpec(spBase)) return null
+        val fricSym = FRICATIVE_SUPERSCRIPT_MAP[fricChars.last()] ?: return null
+        return FricativizedVowel(vowelPart, fricSym, 0.40f)
+    }
+
+    private fun blendFricativizedVowelSpec(
+        spV: Map<String, Float>,
+        spF: Map<String, Float>,
+        fricWeight: Float,
+    ): Map<String, Float> {
+        val out = spV.toMutableMap()
+        val isTie = fricWeight >= 0.45f
+        val placeScale = if (isTie) 0.78f else 0.68f
+        out["is_vowel"] = 1f
+        out["is_consonant"] = kotlin.math.round(fricWeight * 100f) / 100f
+        out["manner_fric"] = max(out["manner_fric"] ?: 0f, if (isTie) 0.56f else 0.46f)
+        if ((spF["manner_sibilant"] ?: 0f) >= 0.5f) {
+            out["manner_sibilant"] = max(out["manner_sibilant"] ?: 0f, if (isTie) 0.70f else 0.60f)
+        }
+        for (placeK in listOf(
+            "place_labial",
+            "place_labiodent",
+            "place_dental",
+            "place_coronal",
+            "place_retroflex",
+            "place_palatal",
+            "place_velar",
+            "place_uvular",
+            "place_pharyngeal",
+        )) {
+            val fv = spF[placeK] ?: 0f
+            if (fv > 0f) {
+                out[placeK] = max(out[placeK] ?: 0f, kotlin.math.round(placeScale * fv * 1000f) / 1000f)
+            }
+        }
+        out["voiced"] = spV["voiced"] ?: 1f
+        return out
+    }
+
     private fun resolveIpaSpec(sym: String, for32: Boolean, validate: Boolean = true): Map<String, Float>? {
         var s = canonicalizeAffricateIpa(sym.trim())
         if (s.isEmpty()) return mapOf("is_sil" to 1f)
         lookupBaseSpec(s, for32)?.let { return it }
         s = canonicalizeIpaInput(s)
         lookupBaseSpec(s, for32)?.let { return it }
+
+        parseFricativizedVowel(s)?.let { fv ->
+            val spV = resolveIpaSpec(fv.vowelPart, for32, validate)
+            val spF = resolveIpaSpec(fv.fricativePart, for32, validate)
+            if (spV != null && spF != null) {
+                return blendFricativizedVowelSpec(spV, spF, fv.fricWeight)
+            }
+        }
 
         val eff = resolveVoicingCounterpart(s)
         if (eff != s) {
@@ -1314,6 +1423,20 @@ object IpaPhonetics32 {
             setAll(intArrayOf(3, 4, 5, 7, 8, 9, 10, 11, 12, 13), 0.85f)
             setAll(intArrayOf(0, 1, 2, 6, 14, 15, 16), 0.45f)
         } else {
+            val fvMask = parseFricativizedVowel(s)
+            if (fvMask != null) {
+                val wV = computeM33OrganMask20(fvMask.vowelPart, isClosure, isRelease, isAspiration)
+                val wF = computeM33OrganMask20(fvMask.fricativePart, isClosure, isRelease, isAspiration)
+                return FloatArray(20) { i -> max(wV[i], 0.90f * wF[i]).coerceIn(0f, 1f) }
+            }
+            if (containsTie(s) && feat[12] < 0.5f) {
+                val limbs = splitTieLimbs(s)
+                if (limbs.size == 2) {
+                    val w1 = computeM33OrganMask20(limbs[0], isClosure, isRelease, isAspiration)
+                    val w2 = computeM33OrganMask20(limbs[1], isClosure, isRelease, isAspiration)
+                    return FloatArray(20) { i -> max(w1[i], w2[i]).coerceIn(0f, 1f) }
+                }
+            }
             val isVowel = feat[1] >= 0.5f
             val isCons = feat[2] >= 0.5f
             val labial = feat[3] >= 0.5f
@@ -1927,8 +2050,16 @@ object IpaPhonetics32 {
             out[24] = max(out[24], 1.55f); out[28] = max(out[28], 0.30f); out[29] = min(out[29], 0.10f); out[30] = min(out[30], 0.04f)
         }
         if (active('\u0324') || active('ʱ') || isVoicedAspStop) {
-            out[21] = max(out[21], 0.075f); out[22] = max(out[22], 0.054f); out[23] = max(out[23], 0.075f)
-            out[25] = min(out[25], 0.42f); out[28] = min(out[28], -0.04f); out[30] = max(out[30], 0.52f); out[31] = 0.03f
+            val isRoundedBreathyVowel = active('\u0324') &&
+                kind == "vowel" &&
+                base in setOf("o", "u", "ɔ", "ʊ", "ø", "œ", "ɒ", "ɵ", "ʉ", "y", "ʏ", "ɶ")
+            out[21] = max(out[21], 0.075f); out[22] = max(out[22], 0.054f)
+            out[23] = max(out[23], if (isRoundedBreathyVowel) 0.095f else 0.075f)
+            out[25] = min(out[25], if (isRoundedBreathyVowel) 0.36f else 0.42f)
+            out[28] = min(out[28], -0.04f)
+            out[30] = max(out[30], if (isRoundedBreathyVowel) 0.68f else 0.52f)
+            out[31] = if (isRoundedBreathyVowel) 0.05f else 0.03f
+            if (isRoundedBreathyVowel) out[20] = max(out[20], 1060f)
         }
         if (active('ˀ') && !active('\u0330') && !info.isGlottalStop) {
             out[21] = min(out[21], 0.015f); out[22] = min(out[22], 0.015f); out[23] = min(out[23], 0.006f)
@@ -1938,12 +2069,24 @@ object IpaPhonetics32 {
             for (k in 0 until 13) out[20 + k] = CALIBRATED_CREAKY_SOURCE13[k]
         }
         if (active('\u0325') || active('\u030a')) {
-            out[25] = -0.40f
-            if (!info.isPlosiveOrAffric && manner != "fricative") {
-                out[21] = max(out[21], 0.28f); out[22] = max(out[22], 0.28f); out[23] = max(out[23], 0.23f)
-                out[30] = max(out[30], 0.26f); out[31] = min(out[31], -0.58f)
+            if (info.isNasal) {
+                out[6] = max(out[6], 0.82f)
+                out[7] = max(out[7], 0.85f)
+                out[20] = max(out[20], 1060f)
+                out[21] = 0.130f
+                out[22] = 0.135f
+                out[23] = 0.072f
+                out[25] = -0.06f
+                out[30] = max(out[30], 0.72f)
+                out[31] = -0.18f
             } else {
-                out[30] = max(out[30], 0.26f)
+                out[25] = -0.40f
+                if (!info.isPlosiveOrAffric && manner != "fricative") {
+                    out[21] = max(out[21], 0.28f); out[22] = max(out[22], 0.28f); out[23] = max(out[23], 0.23f)
+                    out[30] = max(out[30], 0.26f); out[31] = min(out[31], -0.58f)
+                } else {
+                    out[30] = max(out[30], 0.26f)
+                }
             }
         }
         if (active('\u032c')) {

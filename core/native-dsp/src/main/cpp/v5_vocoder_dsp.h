@@ -24,6 +24,13 @@ constexpr double kMidHighValleyGuardHi = 430.0;
 constexpr double kMidHighValleyGuardMaxAtten = 2.6;
 constexpr int kMidHighValleyGuardRad = 15;
 
+constexpr int kV5NoiseSpikeRad = 3;
+constexpr float kV5NoiseVoicedFreqCap = 0.70f;
+constexpr float kV5NoiseAllFreqCap = 1.15f;
+constexpr float kV5NoiseVoicedTimeCap = 0.70f;
+constexpr float kV5NoiseSoftKnee = -0.15f;
+constexpr float kV5NoiseSoftCap = 0.20f;
+
 extern const float kM33Min[33];
 extern const float kM33Max[33];
 extern const float kM33Neutral[33];
@@ -132,6 +139,14 @@ std::vector<float> applyMidHighF0HarmonicValleyGuard24k(
     const float* excLogMag,
     const float* m33Norm,
     const float* f0Hz,
+    const float* voiced,
+    int T,
+    int frames
+);
+
+std::vector<float> applyV5NoiseSpikeGuard24k(
+    const float* nlmV5,
+    const float* m33Norm,
     const float* voiced,
     int T,
     int frames

@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
 
@@ -45,6 +46,7 @@ data class DeviceProfile(
     val safeLeftDp: Float,
     val safeRightDp: Float,
     val imeBottomDp: Float,
+    val imeOpen: Boolean = imeBottomDp > 0f,
 ) {
     fun toJson(): String {
         fun r1(v: Float): Double = round(v.toDouble() * 10.0) / 10.0
@@ -62,6 +64,7 @@ data class DeviceProfile(
             put("safeLeftDp", JsonPrimitive(r1(safeLeftDp)))
             put("safeRightDp", JsonPrimitive(r1(safeRightDp)))
             put("imeBottomDp", JsonPrimitive(r1(imeBottomDp)))
+            put("imeOpen", JsonPrimitive(imeOpen))
         }.toString()
     }
 }
@@ -78,18 +81,22 @@ object DeviceProfileCalculator {
         safeLeftDp: Float = 0f,
         safeRightDp: Float = 0f,
         imeBottomDp: Float = 0f,
+        imeOpen: Boolean = imeBottomDp > 0f,
+        unshrunkHeightDp: Int = windowHeightDp,
     ): DeviceProfile {
         val formFactor = if (smallestWidthDp >= 600) FormFactor.TABLET else FormFactor.PHONE
         val safeW = windowWidthDp.coerceAtLeast(1)
         val safeH = windowHeightDp.coerceAtLeast(1)
-        val orientation = if (safeW >= safeH) "landscape" else "portrait"
-        val shortEdge = min(safeW, safeH)
+        val layoutH = max(safeH, unshrunkHeightDp.coerceAtLeast(1))
+        val orientation = if (safeW >= layoutH) "landscape" else "portrait"
+        val shortEdge = min(safeW, layoutH)
         val tier = when {
             shortEdge <= 375 -> PhoneSizeTier.COMPACT
             shortEdge <= 420 -> PhoneSizeTier.STANDARD
             else -> PhoneSizeTier.LARGE
         }
         val cleanTemp = tempOrientation?.trim()?.lowercase()?.takeIf { it == "portrait" || it == "landscape" }
+        val cleanImeBottom = imeBottomDp.coerceAtLeast(0f)
         return DeviceProfile(
             formFactor = formFactor,
             smallestWidthDp = smallestWidthDp,
@@ -103,7 +110,8 @@ object DeviceProfileCalculator {
             safeBottomDp = safeBottomDp.coerceAtLeast(0f),
             safeLeftDp = safeLeftDp.coerceAtLeast(0f),
             safeRightDp = safeRightDp.coerceAtLeast(0f),
-            imeBottomDp = imeBottomDp.coerceAtLeast(0f),
+            imeBottomDp = cleanImeBottom,
+            imeOpen = imeOpen || cleanImeBottom > 0f,
         )
     }
 

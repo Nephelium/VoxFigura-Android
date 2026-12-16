@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-16T00:40:00+08:00",
+  "updated_at": "2026-12-16T15:18:00+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.3",
-      "version_code": 11300,
+      "version": "1.1.4",
+      "version_code": 11400,
       "released_at": "2026-12-16",
-      "title": "VoxFigura Android v1.1.3",
-      "notes_markdown": "- 同步上游 VoxFigura v1.1.1：置顶自建方言调型示例与四栏联动指引，升级连读变调规则写法速查表、逐条脚本解析校验与真实粤语变调示例，重构手机竖横屏与平板词典交互与 7 步交互导览联动\n- 升级端侧汉字音典清洗管线至 v3（支持学术展示音标 displayIpa、上古音与广韵入声 -q 保留、单上标元音提升与未定义调类保护），恢复内置北大《汉语方言词汇》十八方言对比分片\n- 修复端侧组合声调附加符（U+1DC4–U+1DC9）及超音段调号导致音素查询退化为央元音的问题，同步剪辑台朗读声形海报升级",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.3",
+      "title": "VoxFigura Android v1.1.4",
+      "notes_markdown": "- 修复手机端时间轴点击「插入音素」弹窗一闪即逝的问题，并修复顶栏撤销/重做误触发、返回键穿透、软键盘弹起误判横屏及弹层遮挡、DOM 轮询重绘与 SAF 导出提示缺失等移动端问题\n- 同步上游词典四层学术分级与标签、unt 2026 切韵拟音（RTR）与广韵槽位更新、默认隐藏趣味实验音系「不通话」（yec-en-hua），并优化原生更新弹窗国内源一键切换\n- 同步上游 24 kHz 声码器三段式噪声尖峰抑制守卫、擦化元音与双部位协同辅音合成、清鼻音/圆唇气声元音规则、女声 W02 声道与颤音元数据及微调钟形包络守卫",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.4-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.4",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 226800743
+      "size_bytes": 226865588
     },
     "lite": {
-      "version": "1.1.3",
-      "version_code": 11300,
+      "version": "1.1.4",
+      "version_code": 11400,
       "released_at": "2026-12-16",
-      "title": "VoxFigura Android Lite v1.1.3",
-      "notes_markdown": "- 同步上游 VoxFigura v1.1.1：置顶自建方言调型示例与四栏联动指引，升级连读变调规则写法速查表、逐条脚本解析校验与真实粤语变调示例，重构手机竖横屏与平板词典交互与 7 步交互导览联动\n- 升级端侧汉字音典清洗管线至 v3（支持学术展示音标 displayIpa、上古音与广韵入声 -q 保留、单上标元音提升与未定义调类保护），恢复内置北大《汉语方言词汇》十八方言对比分片\n- 修复端侧组合声调附加符（U+1DC4–U+1DC9）及超音段调号导致音素查询退化为央元音的问题，同步剪辑台朗读声形海报升级",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.3",
+      "title": "VoxFigura Android Lite v1.1.4",
+      "notes_markdown": "- 修复手机端时间轴点击「插入音素」弹窗一闪即逝的问题，并修复顶栏撤销/重做误触发、返回键穿透、软键盘弹起误判横屏及弹层遮挡、DOM 轮询重绘与 SAF 导出提示缺失等移动端问题\n- 同步上游词典四层学术分级与标签、unt 2026 切韵拟音（RTR）与广韵槽位更新、默认隐藏趣味实验音系「不通话」（yec-en-hua），并优化原生更新弹窗国内源一键切换\n- 同步上游 24 kHz 声码器三段式噪声尖峰抑制守卫、擦化元音与双部位协同辅音合成、清鼻音/圆唇气声元音规则、女声 W02 声道与颤音元数据及微调钟形包络守卫",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.4-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.4",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 71408608
+      "size_bytes": 71473345
     }
   }
 }

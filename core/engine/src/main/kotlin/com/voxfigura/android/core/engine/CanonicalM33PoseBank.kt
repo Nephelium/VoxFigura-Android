@@ -405,10 +405,15 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
                 val rFeat = IpaPhonetics32.ipaToPhonFeatures32(rBase)
                 val rNfd = Normalizer.normalize(recomposeSym, Normalizer.Form.NFD)
                 if (rFeat[13] >= 0.5f && (rNfd.contains('\u0325') || rNfd.contains('\u030a'))) {
-                    phys[6] = max(phys[6], 0.78f)
-                    phys[7] = max(phys[7], 0.30f)
-                    phys[25] = -0.40f
-                    phys[30] = max(phys[30], 0.32f)
+                    phys[6] = max(phys[6], 0.82f)
+                    phys[7] = max(phys[7], 0.85f)
+                    phys[20] = max(phys[20], 1060f)
+                    phys[21] = 0.130f
+                    phys[22] = 0.135f
+                    phys[23] = 0.072f
+                    phys[25] = -0.06f
+                    phys[30] = max(phys[30], 0.72f)
+                    phys[31] = -0.18f
                 } else if (recomposeSym == "tʃ̺" || recomposeSym == "ʃ̺") {
                     phys[25] = min(phys[25], -0.04f)
                 }
@@ -461,6 +466,76 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
             return directHit.copyOf()
         }
 
+        // Fricativized vowels (tie-bar `i͡ʝ`/`i͡ʑ` or superscript `iᶨ`/`iᶽ`/`yᶽ`/`uᵛ`/`iᶻ`)
+        val fvHit = IpaPhonetics32.parseFricativizedVowel(sRaw)
+        if (fvHit != null) {
+            val vPart = fvHit.vowelPart
+            val fPart = fvHit.fricativePart
+            val alpha = fvHit.fricWeight
+            val cogMap = mapOf("ʝ" to "ç", "v" to "f", "ð" to "θ", "ɣ" to "x", "β" to "ɸ")
+            val fTractSym = cogMap[fPart] ?: fPart
+            val usedCog = fTractSym != fPart
+            val pV = lookupPoseNormSync(bank, vPart, isClosure = false, isAspiration = false)
+            val pF = lookupPoseNormSync(bank, fPart, isClosure = false, isAspiration = false)
+            val pFt = if (usedCog) lookupPoseNormSync(bank, fTractSym, isClosure = false, isAspiration = false) else pF
+            val physV = M33Contract.denormalizeM33(pV)
+            val physF = M33Contract.denormalizeM33(pF)
+            val physFt = M33Contract.denormalizeM33(pFt)
+            val wF20 = IpaPhonetics32.computeM33OrganMask20(fPart)
+            val tractAlpha = if (usedCog) {
+                if (alpha < 0.45f) 0.34f else 0.44f
+            } else {
+                alpha
+            }
+            val outPhys = physV.copyOf()
+            for (d in 0 until 20) {
+                val aD = if (wF20[d] >= 0.70f) min(0.62f, tractAlpha + 0.14f) else tractAlpha
+                outPhys[d] = (1f - aD) * physV[d] + aD * physFt[d]
+            }
+            if (fPart == "v" || fPart == "f") {
+                outPhys[4] = min(outPhys[4], -0.12f)
+                outPhys[5] = max(outPhys[5], if (alpha >= 0.45f) 0.40f else 0.36f).coerceIn(0.34f, 0.50f)
+            }
+            val vNfd = Normalizer.normalize(vPart, Normalizer.Form.NFD)
+            if (!vNfd.contains('\u0303')) {
+                outPhys[7] = min(physV[7], physF[7])
+            }
+            val vDevoiced = vNfd.contains('\u0325') || vNfd.contains('\u030a')
+            outPhys[20] = max(physV[20], 940f + 100f * alpha).coerceIn(700f, 1020f)
+            if (vDevoiced) {
+                outPhys[25] = min(physV[25], -0.08f)
+                outPhys[21] = max(physV[21], 0.115f)
+                outPhys[22] = max(physV[22], 0.120f)
+                outPhys[23] = max(physV[23], 0.045f)
+                outPhys[30] = max(max(physV[30], physF[30]), 0.24f)
+            } else {
+                outPhys[25] = max(0.70f, (1f - 0.25f * alpha) * physV[25] + 0.25f * alpha * max(physF[25], 0.60f))
+                outPhys[23] = max(
+                    physV[23],
+                    when {
+                        fPart == "v" || fPart == "f" -> 0.062f
+                        usedCog -> 0.036f
+                        else -> 0.028f
+                    },
+                )
+                val baseAspG = when {
+                    fPart == "v" || fPart == "f" -> if (alpha >= 0.45f) 0.58f else 0.52f
+                    usedCog -> if (alpha >= 0.45f) 0.24f else 0.18f
+                    else -> if (alpha >= 0.45f) 0.14f else 0.10f
+                }
+                outPhys[30] = max(max(physV[30], baseAspG), 0.65f * physF[30])
+                outPhys[31] = when {
+                    fPart == "v" || fPart == "f" -> 0.08f
+                    usedCog -> 0.05f
+                    else -> 0.5f * (physV[31] + physF[31])
+                }
+            }
+            for (j in 0 until 33) {
+                outPhys[j] = outPhys[j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
+            }
+            return M33Contract.normalizeM33(outPhys)
+        }
+
         val base = IpaPhonetics32.stripIpaDiacritics(sClean)
         var baseHit: FloatArray? = null
         if (base.isNotEmpty()) {
@@ -508,7 +583,27 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
             if (limbs.size == 2) {
                 val p1 = lookupPoseNormSync(bank, limbs[0], isClosure = isClosure, isAspiration = isAspiration)
                 val p2 = lookupPoseNormSync(bank, limbs[1], isClosure = isClosure, isAspiration = isAspiration)
-                return FloatArray(33) { j -> (0.5f * (p1[j] + p2[j])).coerceIn(-1f, 1f) }
+                val w1 = IpaPhonetics32.computeM33OrganMask20(limbs[0])
+                val w2 = IpaPhonetics32.computeM33OrganMask20(limbs[1])
+                val outN = FloatArray(33)
+                for (j in 0 until 20) {
+                    val w1Sq = w1[j] * w1[j]
+                    val w2Sq = w2[j] * w2[j]
+                    val a1 = if (max(w1[j], w2[j]) >= 0.40f) {
+                        w1Sq / (w1Sq + w2Sq + 1e-6f)
+                    } else {
+                        0.5f
+                    }
+                    outN[j] = (a1 * p1[j] + (1f - a1) * p2[j]).coerceIn(-1f, 1f)
+                }
+                for (j in 20 until 33) {
+                    outN[j] = when {
+                        p1[25] < 0f && p2[25] >= 0f -> p1[j]
+                        p2[25] < 0f && p1[25] >= 0f -> p2[j]
+                        else -> 0.5f * (p1[j] + p2[j])
+                    }.coerceIn(-1f, 1f)
+                }
+                return outN
             }
         }
 
