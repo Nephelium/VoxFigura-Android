@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
 
     private var showPackManagerState by mutableStateOf(false)
     private var showAppUpdaterState by mutableStateOf(false)
+    private var appLocaleState by mutableStateOf(AndroidUiLocale.fromSystemDefault())
     private var defaultOrientation: OrientationMode = OrientationMode.AUTO
     private var tempOrientation: String? = null
     private var lastInsets: WindowInsetsCompat? = null
@@ -175,7 +176,7 @@ class MainActivity : ComponentActivity() {
         pendingExportFile = null
         if (result.resultCode != RESULT_OK || result.data?.data == null || srcFile == null || !srcFile.isFile) {
             srcFile?.delete()
-            notifyJsExportResult(ok = false, message = "已取消导出")
+            notifyJsExportResult(ok = false, message = appLocaleState.pick("已取消导出", "Export cancelled", "書き出しをキャンセルしました"))
             return@registerForActivityResult
         }
         val targetUri = result.data!!.data!!
@@ -185,14 +186,17 @@ class MainActivity : ComponentActivity() {
                     FileInputStream(srcFile).use { input ->
                         input.copyTo(out, bufferSize = 65536)
                     }
-                } ?: error("无法打开系统保存流")
+                } ?: error(appLocaleState.pick("无法打开系统保存流", "Unable to open system output stream", "システムの保存ストリームを開けませんでした"))
             }
             srcFile.delete()
             withContext(Dispatchers.Main) {
                 if (copyResult.isSuccess) {
-                    notifyJsExportResult(ok = true, message = "已保存导出文件")
+                    notifyJsExportResult(ok = true, message = appLocaleState.pick("已保存导出文件", "Export saved", "ファイルを保存しました"))
                 } else {
-                    notifyJsExportResult(ok = false, message = copyResult.exceptionOrNull()?.message ?: "保存失败")
+                    notifyJsExportResult(
+                        ok = false,
+                        message = copyResult.exceptionOrNull()?.message ?: appLocaleState.pick("保存失败", "Save failed", "保存に失敗しました"),
+                    )
                 }
             }
         }
@@ -283,12 +287,14 @@ class MainActivity : ComponentActivity() {
                     if (showPackManagerState) {
                         PackManagerSheet(
                             packManager = app.packManager,
+                            locale = appLocaleState,
                             onDismiss = { showPackManagerState = false },
                         )
                     }
                     if (showAppUpdaterState) {
                         AppUpdateSheet(
                             updateManager = app.appUpdateManager,
+                            locale = appLocaleState,
                             onInstallApk = { apk -> installDownloadedApk(apk) },
                             onOpenUrl = { url ->
                                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -661,6 +667,14 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 applyRequestedOrientation()
                 pushDeviceProfileToJs(force = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun setAppLocale(localeTag: String?) {
+            val next = AndroidUiLocale.fromTag(localeTag)
+            runOnUiThread {
+                appLocaleState = next
             }
         }
 

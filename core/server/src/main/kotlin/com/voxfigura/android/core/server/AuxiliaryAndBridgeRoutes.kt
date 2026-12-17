@@ -215,6 +215,11 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
         ServerSecurityGuard.respondJsonString(call, """{"ok":true,"portable":false}""")
     }
 
+    post("/api/portable/locale") {
+        ServerSecurityGuard.readLimitedBodyBytes(call, 8L * 1024L) ?: return@post
+        ServerSecurityGuard.respondJsonString(call, """{"ok":true}""")
+    }
+
     post("/api/explore/fetch-url") {
         ServerSecurityGuard.readLimitedBodyBytes(call, 32L * 1024L) ?: return@post
         ServerSecurityGuard.respondJsonString(

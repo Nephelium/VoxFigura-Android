@@ -150,18 +150,64 @@
     }
   }
 
+  function detectUiLocale() {
+    try {
+      var raw = (document.documentElement && (document.documentElement.dataset.locale || document.documentElement.lang))
+        || window.localStorage.getItem('vc.locale.v1')
+        || navigator.language
+        || 'zh-CN';
+      var norm = String(raw).trim().toLowerCase().replace(/_/g, '-');
+      if (norm === 'ja' || norm.indexOf('ja-') === 0 || norm === 'jp') return 'ja';
+      if (norm === 'en' || norm.indexOf('en-') === 0) return 'en';
+      if (norm === 'zh' || norm.indexOf('zh-') === 0) return 'zh-CN';
+    } catch (_e) {}
+    return 'zh-CN';
+  }
+
+  function bootText(key, arg) {
+    var loc = detectUiLocale();
+    var map = {
+      readFailed: {
+        'zh-CN': '读取导出数据失败 (HTTP ' + arg + ')',
+        en: 'Failed to read export data (HTTP ' + arg + ')',
+        ja: '書き出しデータの読み取りに失敗しました (HTTP ' + arg + ')'
+      },
+      emptyExport: {
+        'zh-CN': '导出内容为空',
+        en: 'Export payload is empty',
+        ja: '書き出しデータが空です'
+      },
+      preparing: {
+        'zh-CN': '正在准备保存文件…',
+        en: 'Preparing file to save…',
+        ja: '保存ファイルを準備中…'
+      },
+      stageFailed: {
+        'zh-CN': '保存暂存失败 (HTTP ' + arg + ')',
+        en: 'Failed to stage file for saving (HTTP ' + arg + ')',
+        ja: '一時保存に失敗しました (HTTP ' + arg + ')'
+      },
+      exportFailed: {
+        'zh-CN': '导出保存失败：' + (arg || '请重试'),
+        en: 'Export failed: ' + (arg || 'please retry'),
+        ja: '書き出し保存に失敗しました：' + (arg || '再試行してください')
+      }
+    };
+    return (map[key] && (map[key][loc] || map[key]['zh-CN'])) || '';
+  }
+
   async function saveUrlViaAndroidSaf(href, filenameHint, mimeHint) {
     var bridge = window.VoxFiguraAndroid;
     if (!bridge || typeof bridge.saveExport !== 'function' || !href) return false;
     var filename = String(filenameHint || 'voxfigura-export.bin').trim() || 'voxfigura-export.bin';
     var resp = await window.fetch(href);
-    if (!resp.ok) throw new Error('读取导出数据失败 (HTTP ' + resp.status + ')');
+    if (!resp.ok) throw new Error(bootText('readFailed', resp.status));
     var blob = await resp.blob();
-    if (!blob || !blob.size) throw new Error('导出内容为空');
+    if (!blob || !blob.size) throw new Error(bootText('emptyExport'));
     var showedPreparing = false;
     if (blob.size > 4 * 1024 * 1024) {
       showedPreparing = true;
-      notifyExportStatus(true, '正在准备保存文件…', { persist: true });
+      notifyExportStatus(true, bootText('preparing'), { persist: true });
     }
     var mime = blob.type || mimeHint || guessMimeType(filename);
     var uploadUrl = '/api/android/export-temp?filename=' + encodeURIComponent(filename) + '&mime=' + encodeURIComponent(mime);
@@ -178,7 +224,7 @@
       bridge.saveExport(String(meta.token), String(meta.filename || filename), String(meta.mimeType || mime));
       return true;
     }
-    var errMsg = (meta && (meta.hint || (meta.error && meta.error.hint))) || ('保存暂存失败 (HTTP ' + upResp.status + ')');
+    var errMsg = (meta && (meta.hint || (meta.error && meta.error.hint))) || bootText('stageFailed', upResp.status);
     notifyExportStatus(false, errMsg);
     return false;
   }
@@ -189,7 +235,7 @@
     window.__VF_SAVE_URL_EXPORT__ = function (url, filename, mimeHint) {
       return saveUrlViaAndroidSaf(url, filename, mimeHint).catch(function (err) {
         console.warn('[VoxFiguraAndroid] SAF export failed', err);
-        notifyExportStatus(false, '导出保存失败：' + (err && err.message ? err.message : '请重试'));
+        notifyExportStatus(false, bootText('exportFailed', err && err.message));
         return false;
       });
     };
@@ -206,7 +252,7 @@
 
       saveUrlViaAndroidSaf(href, filename, '').catch(function (err) {
         console.warn('[VoxFiguraAndroid] Export intercept failed', err);
-        notifyExportStatus(false, '导出保存失败：' + (err && err.message ? err.message : '请重试'));
+        notifyExportStatus(false, bootText('exportFailed', err && err.message));
         if (!/^blob:/i.test(href)) {
           nativeAnchorClick.call(anchor);
         }
@@ -224,7 +270,7 @@
       var filename = (target.getAttribute('download') || 'voxfigura-export.bin').trim() || 'voxfigura-export.bin';
       saveUrlViaAndroidSaf(href, filename, '').catch(function (err) {
         console.warn('[VoxFiguraAndroid] Direct anchor download failed', err);
-        notifyExportStatus(false, '导出保存失败：' + (err && err.message ? err.message : '请重试'));
+        notifyExportStatus(false, bootText('exportFailed', err && err.message));
       });
     }, true);
   }

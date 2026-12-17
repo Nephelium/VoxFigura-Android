@@ -56,6 +56,7 @@ data class AnnotationTrajectoryRequest(
     val bellModulated: Boolean = false,
     val trillModulated: Boolean = false,
     val hasSegmentEdits: Boolean = false,
+    val timbreAnchor: TimbreAnchorSpec? = null,
 )
 
 data class AnnotationTrajectoryResult(

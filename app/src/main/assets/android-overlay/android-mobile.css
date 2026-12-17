@@ -265,6 +265,8 @@ html.vf-android-phone .seg button {
 .vf-android-phone .win-ctrl,
 .vf-android-phone .header-rule,
 .vf-android-phone button[aria-label*="全屏"],
+.vf-android-phone button[aria-label*="Fullscreen" i],
+.vf-android-phone button[aria-label*="全画面"],
 .vf-android-phone button[data-tour="stage-directory-btn"],
 .vf-android-phone .ss-directory {
   display: none !important;
@@ -275,10 +277,35 @@ html.vf-android-phone .seg button {
   display: none !important;
 }
 
+.vf-android #vc-boot-splash,
+.vf-android .vc-splash-backdrop {
+  inset: 0 !important;
+  width: 100% !important;
+  max-width: 100dvw !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding:
+    max(16px, var(--android-safe-top))
+    max(16px, var(--android-safe-right))
+    max(16px, var(--android-safe-bottom))
+    max(16px, var(--android-safe-left)) !important;
+}
+
+.vf-android #vc-boot-splash .vc-boot-card,
+.vf-android .vc-splash-card {
+  box-sizing: border-box !important;
+  flex: 0 1 auto !important;
+  width: min(620px, 100%) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: 0 auto !important;
+}
+
 .vf-android-phone #vc-boot-splash .vc-boot-card,
 .vf-android-phone .vc-splash-card {
-  width: min(520px, calc(100dvw - 24px)) !important;
-  max-height: calc(100dvh - 24px) !important;
+  width: min(520px, 100%) !important;
   padding: 18px 18px 16px !important;
   min-height: 0 !important;
   overflow-y: auto !important;
@@ -377,12 +404,20 @@ html.vf-use-local-undo #vf-top-local-history {
 }
 
 html.vf-use-local-undo .header-tools > button[aria-label="撤销"],
-html.vf-use-local-undo .header-tools > button[aria-label="重做"] {
+html.vf-use-local-undo .header-tools > button[aria-label="重做"],
+html.vf-use-local-undo .header-tools > button[aria-label="Undo"],
+html.vf-use-local-undo .header-tools > button[aria-label="Redo"],
+html.vf-use-local-undo .header-tools > button[aria-label="元に戻す"],
+html.vf-use-local-undo .header-tools > button[aria-label="やり直す"] {
   display: none !important;
 }
 
 .vf-android-phone .header-tools button[aria-label="撤销"]:disabled,
 .vf-android-phone .header-tools button[aria-label="重做"]:disabled,
+.vf-android-phone .header-tools button[aria-label="Undo"]:disabled,
+.vf-android-phone .header-tools button[aria-label="Redo"]:disabled,
+.vf-android-phone .header-tools button[aria-label="元に戻す"]:disabled,
+.vf-android-phone .header-tools button[aria-label="やり直す"]:disabled,
 #vf-top-local-history button:disabled {
   opacity: 0.34 !important;
   pointer-events: none;
@@ -392,6 +427,19 @@ html.vf-use-local-undo .header-tools > button[aria-label="重做"] {
   width: 26px !important;
   height: 26px !important;
   padding: 3px !important;
+}
+
+.vf-android-phone .hdr-lang-trigger {
+  height: 26px !important;
+  min-width: 0 !important;
+  padding: 0 5px !important;
+  gap: 2px !important;
+  font-size: 10px !important;
+}
+
+.vf-android-phone.vf-orient-portrait .hdr-lang-trigger > svg:last-child,
+.vf-android-phone.vf-orient-portrait .hdr-lang-trigger > .vc-icon:last-child {
+  display: none !important;
 }
 
 .vf-android-phone .hdr-text-btn {
@@ -420,14 +468,21 @@ html.vf-use-local-undo .header-tools > button[aria-label="重做"] {
   padding: 2px !important;
 }
 
+.vf-android-phone.vf-size-compact .hdr-lang-trigger {
+  height: 24px !important;
+  padding: 0 4px !important;
+  font-size: 9.5px !important;
+}
+
 .vf-android-phone.vf-size-compact .header-tools .hdr-text-btn {
   padding: 3px 5px !important;
   font-size: 10px !important;
   gap: 3px !important;
 }
 
-/* Fix clipped TopBar popovers (.look-menu & .help-menu) by anchoring fixed to viewport + full skin parity */
+/* Fix clipped TopBar popovers (.look-menu, .lang-menu & .help-menu) by anchoring fixed to viewport + full skin parity */
 .vf-android-phone .header-tools .look-menu,
+.vf-android-phone .header-tools .lang-menu,
 .vf-android-phone .header-tools .help-menu {
   position: fixed !important;
   top: calc(var(--android-safe-top) + var(--m-top-h) + 4px) !important;
@@ -445,6 +500,12 @@ html.vf-use-local-undo .header-tools > button[aria-label="重做"] {
   border: var(--border-w, 1px) solid var(--panel-border, var(--border)) !important;
   border-radius: var(--r-panel) !important;
   box-shadow: var(--popover-shadow) !important;
+}
+
+.vf-android-phone .header-tools .lang-menu {
+  left: auto !important;
+  right: calc(var(--android-safe-right) + 8px) !important;
+  width: min(176px, calc(100dvw - var(--android-safe-left) - var(--android-safe-right) - 16px)) !important;
 }
 
 .vf-android-phone .style-lab-float {
@@ -496,12 +557,17 @@ html.vf-use-local-undo .header-tools > button[aria-label="重做"] {
 }
 
 .vf-android-phone.vf-orient-landscape .header-tools .look-menu,
+.vf-android-phone.vf-orient-landscape .header-tools .lang-menu,
 .vf-android-phone.vf-orient-landscape .header-tools .help-menu {
   top: calc(var(--android-safe-top) + var(--m-ls-top-h) + 4px) !important;
   left: auto !important;
   right: calc(var(--android-safe-right) + 10px) !important;
   width: min(412px, calc(100dvw - var(--android-safe-left) - var(--android-safe-right) - var(--m-ls-rail-w) - 18px)) !important;
   max-height: calc(100dvh - var(--android-safe-top) - var(--android-safe-bottom) - var(--m-ls-top-h) - 12px) !important;
+}
+
+.vf-android-phone.vf-orient-landscape .header-tools .lang-menu {
+  width: min(184px, calc(100dvw - var(--android-safe-left) - var(--android-safe-right) - var(--m-ls-rail-w) - 18px)) !important;
 }
 
 .vf-android-phone.vf-orient-portrait .look-menu .look-grid {
@@ -1335,6 +1401,14 @@ html.vf-use-local-undo .header-tools > button[aria-label="重做"] {
   line-height: 1;
 }
 
+html[lang="en"].vf-android-phone .set-nav > button.btn.primary::after {
+  content: "Back";
+}
+
+html[lang="ja"].vf-android-phone .set-nav > button.btn.primary::after {
+  content: "戻る";
+}
+
 /* GuideView & ModelReportView clean 2-row nav WITHOUT reparenting Vue DOM nodes */
 .vf-android-phone .guide-shell > .set-nav,
 .vf-android-phone .settings-view:has(.rep-pane) > .set-nav {
@@ -1526,6 +1600,14 @@ html.vf-android-phone .tech-chart-card[data-vf-chart-scrollable="1"] > .tech-cha
   font-size: 9.5px;
   color: var(--muted);
   line-height: 1.3;
+}
+
+html[lang="en"].vf-android-phone .tech-chart-card[data-vf-chart-scrollable="1"] > .tech-chart-head::after {
+  content: "Scroll chart horizontally to inspect full axes, or tap Expand for full view";
+}
+
+html[lang="ja"].vf-android-phone .tech-chart-card[data-vf-chart-scrollable="1"] > .tech-chart-head::after {
+  content: "左右にスワイプして全体を表示、または「拡大」で詳しく表示";
 }
 
 html.vf-android-phone .tech-chart-card[data-vf-chart-kind="wide-dense"] > .tech-chart-stage {
@@ -1934,7 +2016,9 @@ html.vf-android-phone .tech-chart-modal[data-vf-chart-kind="radar"] .tech-chart-
   gap: 4px !important;
 }
 
-.vf-android-phone.vf-orient-portrait .eap-head button[aria-label*="收起右侧"] {
+.vf-android-phone.vf-orient-portrait .eap-head button[aria-label*="收起右侧"],
+.vf-android-phone.vf-orient-portrait .eap-head button[aria-label*="Collapse right" i],
+.vf-android-phone.vf-orient-portrait .eap-head button[aria-label*="右側の声道パネルを折りたたむ"] {
   display: none !important;
 }
 
@@ -2172,7 +2256,9 @@ html.vf-android-phone .tech-chart-modal[data-vf-chart-kind="radar"] .tech-chart-
   flex-wrap: nowrap !important;
   align-items: center !important;
   justify-content: flex-end !important;
+  height: auto !important;
   overflow-x: auto !important;
+  overflow-y: visible !important;
   scrollbar-width: none;
   gap: 4px !important;
   min-height: 30px !important;
@@ -2180,8 +2266,42 @@ html.vf-android-phone .tech-chart-modal[data-vf-chart-kind="radar"] .tech-chart-
 }
 
 .vf-android-phone .rm-shell[data-vf-rm-more="open"] .rm-global-bar {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 32px !important;
+  max-height: none !important;
   flex-wrap: wrap !important;
-  justify-content: space-between !important;
+  overflow: visible !important;
+  position: relative !important;
+  z-index: 6 !important;
+  justify-content: flex-start !important;
+  align-items: center !important;
+  align-content: flex-start !important;
+  row-gap: 4px !important;
+  column-gap: 4px !important;
+  padding: 5px 6px !important;
+}
+
+.vf-android-phone .rm-shell[data-vf-rm-more="open"] .rm-global-bar > .subbar-group {
+  flex: 1 1 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  flex-wrap: wrap !important;
+  row-gap: 4px !important;
+  column-gap: 4px !important;
+  justify-content: flex-start !important;
+  white-space: normal !important;
+}
+
+.vf-android-phone .rm-shell[data-vf-rm-more="open"] .rm-global-bar .rm-file-tools {
+  flex-wrap: wrap !important;
+  gap: 4px !important;
+}
+
+.vf-android-phone .rm-shell[data-vf-rm-more="open"] .rm-global-bar .vf-rm-more-btn {
+  margin-left: auto !important;
 }
 
 .vf-android-phone .rm-shell:not([data-vf-rm-more="open"]) .rm-global-bar .rm-proj-summary,
@@ -2195,6 +2315,7 @@ html.vf-android-phone .tech-chart-modal[data-vf-chart-kind="radar"] .tech-chart-
   display: flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
+  height: auto !important;
   overflow-x: auto !important;
   scrollbar-width: none;
   gap: 4px !important;
@@ -2203,7 +2324,10 @@ html.vf-android-phone .tech-chart-modal[data-vf-chart-kind="radar"] .tech-chart-
 }
 
 .vf-android-phone section.rm-dock[data-vf-g2p-more="open"] .rm-timeline-g2p-bar {
+  height: auto !important;
   flex-wrap: wrap !important;
+  overflow: visible !important;
+  padding: 4px 6px !important;
 }
 
 .vf-android-phone section.rm-dock:not([data-vf-g2p-more="open"]) .rm-timeline-g2p-bar .rm-synth-status-badge,
@@ -2501,6 +2625,14 @@ html.vf-android-phone .rt-body-scroll {
   font-size: 9px;
 }
 
+html[lang="en"].vf-android-phone .rt-hdr-annotation .rt-hdr-name::before {
+  content: "Syl";
+}
+
+html[lang="ja"].vf-android-phone .rt-hdr-annotation .rt-hdr-name::before {
+  content: "音節";
+}
+
 .vf-android-phone .rt-hdr-sub {
   font-size: 8.5px !important;
   justify-content: center !important;
@@ -2510,6 +2642,14 @@ html.vf-android-phone .rt-body-scroll {
 .vf-android-phone .rt-hdr-art .rt-hdr-name::before {
   content: "构型";
   font-size: 9px;
+}
+
+html[lang="en"].vf-android-phone .rt-hdr-art .rt-hdr-name::before {
+  content: "Pose";
+}
+
+html[lang="ja"].vf-android-phone .rt-hdr-art .rt-hdr-name::before {
+  content: "構形";
 }
 
 .vf-android-phone .rt-hdr-f0 .rt-hdr-name::before {
@@ -2523,9 +2663,25 @@ html.vf-android-phone .rt-body-scroll {
   font-size: 9px;
 }
 
+html[lang="en"].vf-android-phone .rt-hdr-phon .rt-hdr-name::before {
+  content: "Voice";
+}
+
+html[lang="ja"].vf-android-phone .rt-hdr-phon .rt-hdr-name::before {
+  content: "発声";
+}
+
 .vf-android-phone .rt-hdr-ps .rt-hdr-name::before {
   content: "下压";
   font-size: 9px;
+}
+
+html[lang="en"].vf-android-phone .rt-hdr-ps .rt-hdr-name::before {
+  content: "Ps";
+}
+
+html[lang="ja"].vf-android-phone .rt-hdr-ps .rt-hdr-name::before {
+  content: "声圧";
 }
 
 .vf-android-phone .rt-phon-legend {
@@ -3575,10 +3731,26 @@ html.vf-android-phone .dia-tools .btn.xs.icon-only {
   color: var(--muted);
 }
 
+html[lang="en"].vf-android-phone.vf-orient-portrait .dia-syntax-tbl td:nth-child(2)::before {
+  content: "Trigger: ";
+}
+
+html[lang="ja"].vf-android-phone.vf-orient-portrait .dia-syntax-tbl td:nth-child(2)::before {
+  content: "条件：";
+}
+
 .vf-android-phone.vf-orient-portrait .dia-syntax-tbl td:nth-child(3)::before {
   content: "输出：";
   font-weight: 600;
   color: var(--muted);
+}
+
+html[lang="en"].vf-android-phone.vf-orient-portrait .dia-syntax-tbl td:nth-child(3)::before {
+  content: "Output: ";
+}
+
+html[lang="ja"].vf-android-phone.vf-orient-portrait .dia-syntax-tbl td:nth-child(3)::before {
+  content: "出力：";
 }
 
 .vf-android-phone.vf-orient-landscape .dia-syntax-tbl {
@@ -3882,9 +4054,25 @@ html.vf-android-phone .dia-tools .btn.xs.icon-only {
   font-size: 8.5px;
 }
 
+html[lang="en"].vf-android-phone .key-mode-pills .key-mode-pill:nth-child(1)::before {
+  content: "C4";
+}
+
+html[lang="ja"].vf-android-phone .key-mode-pills .key-mode-pill:nth-child(1)::before {
+  content: "音";
+}
+
 .vf-android-phone .key-mode-pills .key-mode-pill:nth-child(2)::before {
   content: "简";
   font-size: 8.5px;
+}
+
+html[lang="en"].vf-android-phone .key-mode-pills .key-mode-pill:nth-child(2)::before {
+  content: "123";
+}
+
+html[lang="ja"].vf-android-phone .key-mode-pills .key-mode-pill:nth-child(2)::before {
+  content: "譜";
 }
 
 .vf-android-phone .key-mode-pills .key-mode-pill:nth-child(3)::before {
@@ -4513,6 +4701,14 @@ html.vf-android-phone.vf-orient-portrait .mx-head-meta {
   font-size: 9px;
 }
 
+html[lang="en"].vf-android-phone .ss-nle-hdr-ruler::before {
+  content: "Trk";
+}
+
+html[lang="ja"].vf-android-phone .ss-nle-hdr-ruler::before {
+  content: "軌";
+}
+
 .vf-android-phone .ss-nle-sec-hdr,
 .vf-android-phone .ss-nle-sec-lane {
   height: 15px !important;
@@ -4534,10 +4730,26 @@ html.vf-android-phone.vf-orient-portrait .mx-head-meta {
   font-weight: 700;
 }
 
+html[lang="en"].vf-android-phone .ss-nle-sec-hdr.is-visual-sec::before {
+  content: "Video";
+}
+
+html[lang="ja"].vf-android-phone .ss-nle-sec-hdr.is-visual-sec::before {
+  content: "映像";
+}
+
 .vf-android-phone .ss-nle-sec-hdr.is-audio-sec::before {
   content: "声音";
   font-size: 8.5px;
   font-weight: 700;
+}
+
+html[lang="en"].vf-android-phone .ss-nle-sec-hdr.is-audio-sec::before {
+  content: "Audio";
+}
+
+html[lang="ja"].vf-android-phone .ss-nle-sec-hdr.is-audio-sec::before {
+  content: "音声";
 }
 
 .vf-android-phone .ss-nle-hdr-row:not(.duet-stacked),

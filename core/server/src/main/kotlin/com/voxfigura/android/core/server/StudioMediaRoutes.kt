@@ -246,9 +246,21 @@ private suspend fun respondStudioJsonError(
     status: HttpStatusCode,
     hint: String,
     retryable: Boolean = false,
+    code: String? = null,
 ) {
+    val resolvedCode = code ?: when (status) {
+        HttpStatusCode.BadRequest -> "validation_error"
+        HttpStatusCode.NotFound -> "not_found"
+        HttpStatusCode.Conflict -> "ENCODING_BUSY"
+        HttpStatusCode.TooManyRequests -> "ENCODING_BUSY"
+        HttpStatusCode.PayloadTooLarge -> "payload_too_large"
+        HttpStatusCode.RequestTimeout -> "request_timeout"
+        HttpStatusCode.UnprocessableEntity -> "validation_error"
+        else -> "ENCODING_FAILED"
+    }
     val payload = buildJsonObject {
         put("ok", JsonPrimitive(false))
+        put("code", JsonPrimitive(resolvedCode))
         put("hint", JsonPrimitive(hint))
         if (retryable) {
             put("retryable", JsonPrimitive(true))

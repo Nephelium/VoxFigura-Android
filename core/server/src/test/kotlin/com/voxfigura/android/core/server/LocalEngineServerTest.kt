@@ -583,4 +583,42 @@ class LocalEngineServerTest {
         assertEquals(setOf("public"), channels.keys)
         assertEquals("0.0.0", channels["public"]?.jsonObject?.get("version")?.jsonPrimitive?.content)
     }
+
+    @Test
+    fun `timbre anchor parser, portable locale route, and trilingual IPA catalog overlays work`() {
+        val (noneSpec, noneErr) = VtlRequestParser.validateTimbreAnchor(null)
+        assertEquals(null, noneSpec)
+        assertEquals(null, noneErr)
+
+        val validJson = json.parseToJsonElement(
+            """{"version":1,"f0_quantiles_hz":[150,210,280],"pressure_quantiles_pa":[750,880,1020],"frames_per_step":25,"silence_frames":25}""",
+        )
+        val (okSpec, okErr) = VtlRequestParser.validateTimbreAnchor(validJson)
+        assertEquals(null, okErr)
+        assertNotNull(okSpec)
+        assertEquals(3, okSpec!!.f0QuantilesHz.size)
+        assertEquals(210f, okSpec.f0QuantilesHz[1], 1e-4f)
+
+        val badF0 = json.parseToJsonElement("""{"version":1,"f0_quantiles_hz":[25,210],"pressure_quantiles_pa":[750,880]}""")
+        assertEquals("out_of_range", VtlRequestParser.validateTimbreAnchor(badF0).second?.first)
+        val badVer = json.parseToJsonElement("""{"version":2,"f0_quantiles_hz":[150,210],"pressure_quantiles_pa":[750,880]}""")
+        assertEquals("validation_error", VtlRequestParser.validateTimbreAnchor(badVer).second?.first)
+        val badBool = json.parseToJsonElement("""{"version":true,"f0_quantiles_hz":[150,210],"pressure_quantiles_pa":[750,880]}""")
+        assertEquals("validation_error", VtlRequestParser.validateTimbreAnchor(badBool).second?.first)
+
+        val locResp = request(
+            method = "POST",
+            path = "/api/portable/locale",
+            body = """{"locale":"ja"}""".toByteArray(Charsets.UTF_8),
+            contentType = "application/json",
+        )
+        assertEquals(200, locResp.status)
+        assertTrue(json.parseToJsonElement(locResp.text()).jsonObject["ok"]!!.jsonPrimitive.boolean)
+
+        for (catalogPath in listOf("/data/ipa-plus-catalog.charts.en.json", "/data/ipa-plus-catalog.ja.json")) {
+            val catResp = request("GET", catalogPath)
+            assertEquals("Expected 200 on $catalogPath", 200, catResp.status)
+            assertTrue("Expected non-empty JSON on $catalogPath", catResp.body.size > 1000)
+        }
+    }
 }

@@ -1,6 +1,6 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "ba93a3cde9c979da5c3f0f67499e44c7a8692625",
+  "upstream_commit": "0da72ee1c746237d67ea4ca1cd0ea9a8ea176eaf",
   "upstream_dirty": false,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
@@ -2181,10 +2181,10 @@
   ],
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
-    "manifest_bytes": 78657,
-    "manifest_sha256": "29b3f1caccb8e99a226e87f9f849e76dedbbd138c721423e8effa1ed5c1e2ac8",
-    "file_count": 467,
-    "total_bytes": 36694461
+    "manifest_bytes": 81389,
+    "manifest_sha256": "be5535f477177fda237ca2b13588a27f676757349323e1812fb1bb25b8bedf7e",
+    "file_count": 484,
+    "total_bytes": 40139329
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

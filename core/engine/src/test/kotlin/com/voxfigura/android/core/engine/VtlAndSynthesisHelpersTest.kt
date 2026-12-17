@@ -548,4 +548,113 @@ class VtlAndSynthesisHelpersTest {
             assertEquals("ɜ˨˩̰ dim[$j] must match plain ɜ after tone stripping", poseMidOpen[j], poseToneCreaky[j], 1e-5f)
         }
     }
+
+    @Test
+    fun `TimbreAnchorSupport validates bounds and expands 175-frame zero-LH anchor and IPA2Tract prefix`() {
+        val spec = TimbreAnchorSupport.validate(
+            version = 1,
+            f0QuantilesHz = doubleArrayOf(180.0, 220.0, 260.0, 310.0, 380.0, 460.0),
+            pressureQuantilesPa = doubleArrayOf(700.0, 800.0, 880.0, 960.0, 1050.0, 1180.0),
+            framesPerStep = 25,
+            silenceFrames = 25,
+        )
+        val pack = TimbreAnchorSupport.buildM33Anchor50Hz(spec)
+        assertEquals(175, pack.frames)
+        assertEquals(175 * 33, pack.m33NormFlat.size)
+        for (t in 0 until pack.frames) {
+            val rowPhys = M33Contract.denormalizeM33(pack.m33NormFlat.copyOfRange(t * 33, (t + 1) * 33))
+            assertEquals("Anchor LH must stay 0.0 cm on frame $t", 0.0f, rowPhys[19], 1e-4f)
+            if (t < 150) {
+                val step = t / 25
+                assertEquals(spec.pressureQuantilesPa[step], rowPhys[20], 0.5f)
+                assertTrue("Expected RA >= 0.88 on frame $t, got ${rowPhys[25]}", rowPhys[25] >= 0.88f - 1e-3f)
+                assertEquals(0.0f, rowPhys[27], 1e-3f)
+                assertTrue("Expected ASP_G <= 0.04 on frame $t, got ${rowPhys[30]}", rowPhys[30] <= 0.04f + 1e-3f)
+                assertEquals(1.0f, pack.voiced[t], 1e-6f)
+                assertEquals(spec.f0QuantilesHz[step], pack.f0Hz[t], 1e-4f)
+            } else {
+                assertEquals(0.0f, pack.voiced[t], 1e-6f)
+                assertEquals(spec.f0QuantilesHz[3], pack.f0Hz[t], 1e-4f)
+            }
+        }
+
+        val prefix = TimbreAnchorSupport.buildIpa2TractAnchorPrefix(spec)
+        assertEquals(175, prefix.frames)
+        assertEquals(175 * 108, prefix.cond108.size)
+        assertTrue(prefix.pinMask33.all { it == 0.0f })
+        val capF0Norm = 0.2f
+        val capped = TimbreAnchorSupport.capAnchorPrefixF0(prefix, capF0Norm)
+        for (t in 0 until 150) {
+            assertTrue("Voiced anchor F0 must be capped <= $capF0Norm", capped.cond108[t * 108 + 40] <= capF0Norm + 1e-6f)
+        }
+        for (t in 150 until 175) {
+            assertEquals(0.0f, capped.cond108[t * 108 + 40], 1e-6f)
+            assertEquals(0.0f, capped.cond108[t * 108 + 41], 1e-6f)
+        }
+
+        // Strict rejection without silent clamping
+        val badCases = listOf(
+            { TimbreAnchorSupport.validate(2, doubleArrayOf(150.0, 200.0), doubleArrayOf(800.0, 900.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0), doubleArrayOf(800.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0, 200.0), doubleArrayOf(800.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(35.0, 200.0), doubleArrayOf(800.0, 900.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0, 620.0), doubleArrayOf(800.0, 900.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0, 200.0), doubleArrayOf(-1.0, 900.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0, 200.0), doubleArrayOf(800.0, 1700.0)) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0, 200.0), doubleArrayOf(800.0, 900.0), framesPerStep = 9) },
+            { TimbreAnchorSupport.validate(1, doubleArrayOf(150.0, 200.0), doubleArrayOf(800.0, 900.0), silenceFrames = 55) },
+        )
+        for ((idx, fn) in badCases.withIndex()) {
+            var threw = false
+            try {
+                fn()
+            } catch (_: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("Expected bad TimbreAnchor case #$idx to throw IllegalArgumentException", threw)
+        }
+    }
+
+    @Test
+    fun `StreamingHighPass26Hz matches continuous filtering across sequential and overlapping chunks`() {
+        val sr = 48_000
+        val total = 12_000
+        val signal = FloatArray(total) { i ->
+            val t = i.toDouble() / sr.toDouble()
+            (0.35 + 0.4 * kotlin.math.sin(2.0 * Math.PI * 220.0 * t)).toFloat()
+        }
+
+        val singleShot = AudioPostProcessor.StreamingHighPass26Hz(sr).process(signal)
+
+        // Sequential chunks must match single-shot output sample-for-sample
+        val seqHpf = AudioPostProcessor.StreamingHighPass26Hz(sr)
+        val seqOut = FloatArray(total)
+        var pos = 0
+        val step = 1920
+        while (pos < total) {
+            val end = minOf(total, pos + step)
+            val filtered = seqHpf.process(signal.copyOfRange(pos, end))
+            System.arraycopy(filtered, 0, seqOut, pos, filtered.size)
+            pos = end
+        }
+        for (i in 0 until total) {
+            assertEquals("Sequential HPF mismatch at sample $i", singleShot[i], seqOut[i], 1e-6f)
+        }
+
+        // Overlap-aware chunks must match single-shot output on BOTH overlap and core regions
+        val ov = 480
+        val ovHpf = AudioPostProcessor.StreamingHighPass26Hz(sr)
+        val c0 = ovHpf.processChunk(signal.copyOfRange(0, 4000), startSample = 0, overlapLeftSamples = 0, overlapWindowSamples = ov)
+        val c1 = ovHpf.processChunk(signal.copyOfRange(4000 - ov, 8000), startSample = 4000 - ov, overlapLeftSamples = ov, overlapWindowSamples = ov)
+        val c2 = ovHpf.processChunk(signal.copyOfRange(8000 - ov, total), startSample = 8000 - ov, overlapLeftSamples = ov, overlapWindowSamples = ov)
+        for (i in 0 until 4000) assertEquals(singleShot[i], c0[i], 1e-6f)
+        for (i in c1.indices) assertEquals("Overlap chunk 1 mismatch at $i", singleShot[4000 - ov + i], c1[i], 1e-6f)
+        for (i in c2.indices) assertEquals("Overlap chunk 2 mismatch at $i", singleShot[8000 - ov + i], c2[i], 1e-6f)
+
+        // DC component should decay close to 0 by the tail
+        var tailMean = 0.0
+        for (i in (total - 2400) until total) tailMean += singleShot[i].toDouble()
+        tailMean /= 2400.0
+        assertTrue("Expected DC offset suppressed near 0, got $tailMean", abs(tailMean) < 0.02)
+    }
 }

@@ -1204,7 +1204,15 @@ class CoreSynthesisPipeline(
             System.arraycopy(pinMask33, t * 33, cond108, dst + 75, 33)
         }
 
-        val outBaseNorm = runIpa2TractChunked(ipa2TractFile, cond108, xBase33, pinMask33, n50)
+        val ipaAnchorPrefix = req.timbreAnchor?.let { TimbreAnchorSupport.buildIpa2TractAnchorPrefix(it) }
+        val outBaseNorm = runIpa2TractChunked(
+            modelFile = ipa2TractFile,
+            cond108 = cond108,
+            xBase33 = xBase33,
+            pinMask33 = pinMask33,
+            tCount = n50,
+            anchorPrefix = ipaAnchorPrefix,
+        )
         val m33NormOut = runIpa2TractWithHighF0Guard(
             ipa2TractFile = ipa2TractFile,
             cond108 = cond108,
@@ -1217,6 +1225,7 @@ class CoreSynthesisPipeline(
             voLk50 = voLk50,
             anchor50 = anchor50,
             tCount = n50,
+            anchorPrefix = ipaAnchorPrefix,
         )
 
         if (tract2AreaFile != null) {
@@ -1396,6 +1405,19 @@ class CoreSynthesisPipeline(
             }
         }
 
+        // Prevent cross-chunk IPA2Tract-Lite LH drift from accidentally crossing the +/-0.15 cm
+        // VTLN formant-warping deadzone on unmarked singing frames when song-wide anchoring is active.
+        if (req.timbreAnchor != null) {
+            for (t in 0 until n50) {
+                val s = sample[t]
+                val lhActive = abs(lh200[s]) > 1e-3f
+                val isKeepRef = useRefInpaint && keepRef200[s] > 1e-3f
+                if (!lhActive && !voqsS14Mask50[t] && !isKeepRef) {
+                    m33Final[t * 33 + 19] = m33Final[t * 33 + 19].coerceIn(-0.14f, 0.14f)
+                }
+            }
+        }
+
         // Final silence gate & unvoiced consonant cleanup (prevents residual voicing/RA in aspirated stops!)
         for (t in 0 until n50) {
             val s = sample[t]
@@ -1443,6 +1465,7 @@ class CoreSynthesisPipeline(
         voLk50: FloatArray?,
         anchor50: BooleanArray?,
         tCount: Int,
+        anchorPrefix: Ipa2TractAnchorPrefix? = null,
     ): FloatArray {
         val guardNeeded = allowGuard && (0 until tCount).any { t ->
             val srcPinMax = (21 until 33).maxOf { pinMask33[t * 33 + it] }
@@ -1466,7 +1489,15 @@ class CoreSynthesisPipeline(
                 condModal[t * 108 + 40] = capF0In
             }
         }
-        val outModalNorm = runIpa2TractChunked(ipa2TractFile, condModal, xBase33, pinMask33, tCount)
+        val modalAnchorPrefix = anchorPrefix?.let { TimbreAnchorSupport.capAnchorPrefixF0(it, capF0In) }
+        val outModalNorm = runIpa2TractChunked(
+            modelFile = ipa2TractFile,
+            cond108 = condModal,
+            xBase33 = xBase33,
+            pinMask33 = pinMask33,
+            tCount = tCount,
+            anchorPrefix = modalAnchorPrefix,
+        )
         return FloatArray(tCount * 33).also { merged ->
             System.arraycopy(outBaseNorm, 0, merged, 0, merged.size)
             for (t in 0 until tCount) {
@@ -1942,8 +1973,9 @@ class CoreSynthesisPipeline(
         speakerProfile: SpeakerProfile = SpeakerProfile.MALE_JD2,
         customSpeakerEmb: FloatArray? = null,
         voqsPreset: VoqsPresetId = VoqsPresetId.MODAL,
+        timbreAnchor: TimbreAnchorSpec? = null,
     ): Pair<FloatArray, Int> {
-        val (pcm24k, _) = synthesizeFromControlTrack24k(track50, speakerProfile, customSpeakerEmb, voqsPreset)
+        val (pcm24k, _) = synthesizeFromControlTrack24k(track50, speakerProfile, customSpeakerEmb, voqsPreset, timbreAnchor)
         return finishSynthesis48k(pcm24k) to M33Contract.SAMPLE_RATE_48K
     }
 
@@ -1952,16 +1984,19 @@ class CoreSynthesisPipeline(
         speakerProfile: SpeakerProfile = SpeakerProfile.MALE_JD2,
         customSpeakerEmb: FloatArray? = null,
         voqsPreset: VoqsPresetId = VoqsPresetId.MODAL,
+        timbreAnchor: TimbreAnchorSpec? = null,
     ): Pair<FloatArray, Int> = withContext(Dispatchers.Default) {
         require(NativeDspBridge.isAvailable) { "Native DSP library is not loaded" }
         require(track50.frames > 0) { "Control track must have > 0 frames" }
         val tract2VoxModel = requireModelFile(MODEL_TRACT2VOX)
         val morphedTrack = applyVoqsMorphIfNeeded(track50, voqsPreset)
+        val anchorPack = timbreAnchor?.let { TimbreAnchorSupport.buildM33Anchor50Hz(it) }
         val pcm24k = runVocoderStage(
             tract2VoxFile = tract2VoxModel,
             track50 = morphedTrack,
             speakerProfile = speakerProfile,
             customSpeakerEmb = customSpeakerEmb,
+            anchorPack = anchorPack,
         )
         pcm24k to M33Contract.SAMPLE_RATE_24K
     }
@@ -1972,6 +2007,7 @@ class CoreSynthesisPipeline(
         customSpeakerEmb: FloatArray? = null,
         voqsPreset: VoqsPresetId = VoqsPresetId.MODAL,
         chunkFrames50Hz: Int = 100,
+        timbreAnchor: TimbreAnchorSpec? = null,
         onChunk: suspend (chunkIndex: Int, pcm48k: FloatArray, isFinal: Boolean) -> Unit,
     ) = withContext(Dispatchers.Default) {
         require(NativeDspBridge.isAvailable) { "Native DSP library is not loaded" }
@@ -1979,9 +2015,10 @@ class CoreSynthesisPipeline(
         val stepFrames = chunkFrames50Hz.coerceAtLeast(10)
         val tract2VoxModel = requireModelFile(MODEL_TRACT2VOX)
         val fullTrack = applyVoqsMorphIfNeeded(track50, voqsPreset)
+        val anchorPack = timbreAnchor?.let { TimbreAnchorSupport.buildM33Anchor50Hz(it) }
         val totalFrames = fullTrack.frames
         if (totalFrames <= stepFrames) {
-            val pcm24k = runVocoderStage(tract2VoxModel, fullTrack, speakerProfile, customSpeakerEmb)
+            val pcm24k = runVocoderStage(tract2VoxModel, fullTrack, speakerProfile, customSpeakerEmb, anchorPack)
             onChunk(0, finishSynthesis48k(pcm24k), true)
             return@withContext
         }
@@ -2006,7 +2043,7 @@ class CoreSynthesisPipeline(
                 voiced = fullTrack.voiced.copyOfRange(wStart, wEnd),
             )
             val sub48k = finishSynthesis48k(
-                runVocoderStage(tract2VoxModel, subTrack, speakerProfile, customSpeakerEmb),
+                runVocoderStage(tract2VoxModel, subTrack, speakerProfile, customSpeakerEmb, anchorPack),
             )
 
             val coreStartSample = (cursor - wStart) * samplesPerFrame48k
@@ -3251,9 +3288,10 @@ class CoreSynthesisPipeline(
         tCount: Int,
         chunkFrames: Int = 240,
         overlap: Int = 20,
+        anchorPrefix: Ipa2TractAnchorPrefix? = null,
     ): FloatArray {
         if (tCount <= chunkFrames) {
-            return runIpa2TractPass(modelFile, cond108, xBase33, pinMask33, tCount)
+            return runIpa2TractPass(modelFile, cond108, xBase33, pinMask33, tCount, anchorPrefix)
         }
         val out = FloatArray(tCount * 33)
         var pos = 0
@@ -3264,7 +3302,7 @@ class CoreSynthesisPipeline(
             val cCond = cond108.copyOfRange(c0 * 108, c1 * 108)
             val cBase = xBase33.copyOfRange(c0 * 33, c1 * 33)
             val cPin = pinMask33.copyOfRange(c0 * 33, c1 * 33)
-            val chunkOut = runIpa2TractPass(modelFile, cCond, cBase, cPin, cLen)
+            val chunkOut = runIpa2TractPass(modelFile, cCond, cBase, cPin, cLen, anchorPrefix)
             val keepStart = pos - c0
             System.arraycopy(chunkOut, keepStart * 33, out, pos * 33, (cLen - keepStart) * 33)
             pos = c1
@@ -3278,18 +3316,46 @@ class CoreSynthesisPipeline(
         xBase33: FloatArray,
         pinMask33: FloatArray,
         tCount: Int,
+        anchorPrefix: Ipa2TractAnchorPrefix? = null,
     ): FloatArray {
+        val ancFrames = anchorPrefix?.frames ?: 0
+        val runFrames = ancFrames + tCount
+        val runCond: FloatArray
+        val runBase: FloatArray
+        val runPin: FloatArray
+        if (anchorPrefix != null && ancFrames > 0) {
+            runCond = FloatArray(runFrames * 108)
+            System.arraycopy(anchorPrefix.cond108, 0, runCond, 0, ancFrames * 108)
+            System.arraycopy(cond108, 0, runCond, ancFrames * 108, tCount * 108)
+
+            runBase = FloatArray(runFrames * 33)
+            System.arraycopy(anchorPrefix.xBase33, 0, runBase, 0, ancFrames * 33)
+            System.arraycopy(xBase33, 0, runBase, ancFrames * 33, tCount * 33)
+
+            runPin = FloatArray(runFrames * 33)
+            System.arraycopy(anchorPrefix.pinMask33, 0, runPin, 0, ancFrames * 33)
+            System.arraycopy(pinMask33, 0, runPin, ancFrames * 33, tCount * 33)
+        } else {
+            runCond = cond108
+            runBase = xBase33
+            runPin = pinMask33
+        }
         lateinit var out: FloatArray
         sessionManager.withSession(modelFile, intraOpThreads = 2) { env, sess ->
             var cT: OnnxTensor? = null
             var bT: OnnxTensor? = null
             var pT: OnnxTensor? = null
             try {
-                cT = OnnxTensor.createTensor(env, FloatBuffer.wrap(cond108), longArrayOf(1, tCount.toLong(), 108))
-                bT = OnnxTensor.createTensor(env, FloatBuffer.wrap(xBase33), longArrayOf(1, tCount.toLong(), 33))
-                pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pinMask33), longArrayOf(1, tCount.toLong(), 33))
+                cT = OnnxTensor.createTensor(env, FloatBuffer.wrap(runCond), longArrayOf(1, runFrames.toLong(), 108))
+                bT = OnnxTensor.createTensor(env, FloatBuffer.wrap(runBase), longArrayOf(1, runFrames.toLong(), 33))
+                pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(runPin), longArrayOf(1, runFrames.toLong(), 33))
                 sess.run(mapOf("cond_108" to cT, "x_base_33" to bT, "pin_mask_33" to pT)).use { res ->
-                    out = readFloatTensor(res, "m33_norm")
+                    val rawOut = readFloatTensor(res, "m33_norm")
+                    out = if (ancFrames > 0) {
+                        rawOut.copyOfRange(ancFrames * 33, runFrames * 33)
+                    } else {
+                        rawOut
+                    }
                 }
             } finally {
                 closeTensors(cT, bT, pT)
@@ -3303,6 +3369,7 @@ class CoreSynthesisPipeline(
         track50: ArticulatoryTrack50Hz,
         speakerProfile: SpeakerProfile,
         customSpeakerEmb: FloatArray? = null,
+        anchorPack: TimbreAnchorM33Pack? = null,
     ): FloatArray {
         val nsfParams: V5NsfParamsNative = poseBank.getNsfParams()
         val rawSpk = if (customSpeakerEmb != null && customSpeakerEmb.size == 512 && customSpeakerEmb.all { it.isFinite() }) {
@@ -3337,28 +3404,73 @@ class CoreSynthesisPipeline(
         System.arraycopy(track50.voiced, 0, vPad, EDGE_FRAMES, tCore)
 
         val m33NormPad = normalizeFlat(m33PadPhys, tPad)
-        val isWideband = (0 until tPad).any {
-            vPad[it] > 0.15f && f0Pad[it] > M33Contract.HIGH_F0_XOVER_LO_HZ.toFloat()
+
+        // Optional song-wide timbre anchor with dead-silence trimming (matches upstream chunked_synthesis.py)
+        var tSliceStart = 0
+        var tSliceEnd = tPad
+        var ancLen = 0
+        val m33Run: FloatArray
+        val f0Run: FloatArray
+        val vRun: FloatArray
+        val tRun: Int
+        if (anchorPack != null && anchorPack.frames > 0) {
+            var firstActive = -1
+            var lastActive = -1
+            for (t in 0 until tPad) {
+                val active = (m33NormPad[t * 33 + 20] > TimbreAnchorSupport.M33_NORM_PR_SIL_THRESH) ||
+                    (vPad[t] > 0.05f) ||
+                    (m33NormPad[t * 33 + 30] > TimbreAnchorSupport.M33_NORM_ASPG_SIL_THRESH)
+                if (active) {
+                    if (firstActive < 0) firstActive = t
+                    lastActive = t
+                }
+            }
+            if (firstActive < 0) {
+                return FloatArray(tCore * nsfParams.hopCtrl)
+            }
+            tSliceStart = max(0, firstActive - TimbreAnchorSupport.SILENCE_TRIM_PAD_FRAMES)
+            tSliceEnd = min(tPad, lastActive + 1 + TimbreAnchorSupport.SILENCE_TRIM_PAD_FRAMES)
+            val sliceLen = tSliceEnd - tSliceStart
+            ancLen = anchorPack.frames
+            tRun = ancLen + sliceLen
+            m33Run = FloatArray(tRun * 33)
+            System.arraycopy(anchorPack.m33NormFlat, 0, m33Run, 0, ancLen * 33)
+            System.arraycopy(m33NormPad, tSliceStart * 33, m33Run, ancLen * 33, sliceLen * 33)
+            f0Run = FloatArray(tRun)
+            System.arraycopy(anchorPack.f0Hz, 0, f0Run, 0, ancLen)
+            System.arraycopy(f0Pad, tSliceStart, f0Run, ancLen, sliceLen)
+            vRun = FloatArray(tRun)
+            System.arraycopy(anchorPack.voiced, 0, vRun, 0, ancLen)
+            System.arraycopy(vPad, tSliceStart, vRun, ancLen, sliceLen)
+        } else {
+            tRun = tPad
+            m33Run = m33NormPad
+            f0Run = f0Pad
+            vRun = vPad
         }
-        val hasLowCreak = (0 until tPad).any {
-            vPad[it] > 0.15f && f0Pad[it] > 1f && f0Pad[it] < M33Contract.LOW_F0_TIMBRE_HI_HZ.toFloat()
+
+        val isWideband = (0 until tRun).any {
+            vRun[it] > 0.15f && f0Run[it] > M33Contract.HIGH_F0_XOVER_LO_HZ.toFloat()
+        }
+        val hasLowCreak = (0 until tRun).any {
+            vRun[it] > 0.15f && f0Run[it] > 1f && f0Run[it] < M33Contract.LOW_F0_TIMBRE_HI_HZ.toFloat()
         }
 
         val pre = NativeDspBridge.synthesizeV5Pre(
-            m33Norm = m33NormPad,
-            f0Hz = f0Pad,
-            voiced = vPad,
+            m33Norm = m33Run,
+            f0Hz = f0Run,
+            voiced = vRun,
             params = nsfParams,
             seed = DEFAULT_VOCODER_SEED,
             wideband = isWideband,
         )
         val f0NnSafe = if (isWideband) {
-            FloatArray(tPad) { idx ->
-                val f = f0Pad[idx]
+            FloatArray(tRun) { idx ->
+                val f = f0Run[idx]
                 if (f > 690f) (690.0 + 60.0 * tanh((f - 690.0) / 160.0)).toFloat() else f
             }
         } else {
-            f0Pad
+            f0Run
         }
 
         val rawVoc = sessionManager.withSession(tract2VoxFile, intraOpThreads = 2) { env, sess ->
@@ -3368,9 +3480,9 @@ class CoreSynthesisPipeline(
             var sT: OnnxTensor? = null
             var eT: OnnxTensor? = null
             try {
-                mT = OnnxTensor.createTensor(env, FloatBuffer.wrap(m33NormPad), longArrayOf(1, tPad.toLong(), 33))
-                fT = OnnxTensor.createTensor(env, FloatBuffer.wrap(f0NnSafe), longArrayOf(1, tPad.toLong()))
-                vT = OnnxTensor.createTensor(env, FloatBuffer.wrap(vPad), longArrayOf(1, tPad.toLong()))
+                mT = OnnxTensor.createTensor(env, FloatBuffer.wrap(m33Run), longArrayOf(1, tRun.toLong(), 33))
+                fT = OnnxTensor.createTensor(env, FloatBuffer.wrap(f0NnSafe), longArrayOf(1, tRun.toLong()))
+                vT = OnnxTensor.createTensor(env, FloatBuffer.wrap(vRun), longArrayOf(1, tRun.toLong()))
                 sT = OnnxTensor.createTensor(env, FloatBuffer.wrap(spkEmb), longArrayOf(1, 512))
                 eT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pre.excLogMag), longArrayOf(1, 513, pre.frames.toLong()))
                 val feed = mapOf("m33_norm" to mT, "f0_hz" to fT, "voiced" to vT, "spk_emb" to sT, "exc_log_mag" to eT)
@@ -3397,21 +3509,21 @@ class CoreSynthesisPipeline(
 
         var lowCreakProbeLm: FloatArray? = null
         if (hasLowCreak) {
-            val lp = NativeDspBridge.buildLowCreakProbe(m33NormPad, f0Pad, vPad)
-            val lpPre = NativeDspBridge.synthesizeV5Pre(lp.probeM33Norm, lp.probeF0, vPad, nsfParams, DEFAULT_VOCODER_SEED, wideband = false)
-            lowCreakProbeLm = runVocoderLogMagOnly(tract2VoxFile, lp.probeM33Norm, lp.probeF0, vPad, spkEmb, lpPre.excLogMag, tPad, lpPre.frames)
+            val lp = NativeDspBridge.buildLowCreakProbe(m33Run, f0Run, vRun)
+            val lpPre = NativeDspBridge.synthesizeV5Pre(lp.probeM33Norm, lp.probeF0, vRun, nsfParams, DEFAULT_VOCODER_SEED, wideband = false)
+            lowCreakProbeLm = runVocoderLogMagOnly(tract2VoxFile, lp.probeM33Norm, lp.probeF0, vRun, spkEmb, lpPre.excLogMag, tRun, lpPre.frames)
         }
 
-        val rawPaddedWav = if (!isWideband) {
+        val rawRunWav = if (!isWideband) {
             val lmAnchored = if (lowCreakProbeLm != null) {
-                NativeDspBridge.applyLowF0Anchor(lm, lowCreakProbeLm, f0Pad, vPad, pre.frames)
+                NativeDspBridge.applyLowF0Anchor(lm, lowCreakProbeLm, f0Run, vRun, pre.frames)
             } else {
                 lm
             }
             NativeDspBridge.synthesizeV5Post(
-                m33Norm = m33NormPad,
-                f0Hz = f0Pad,
-                voiced = vPad,
+                m33Norm = m33Run,
+                f0Hz = f0Run,
+                voiced = vRun,
                 pre = pre,
                 logMag = lmAnchored,
                 deltaCos = dCos,
@@ -3422,14 +3534,14 @@ class CoreSynthesisPipeline(
                 params = nsfParams,
             )
         } else {
-            val pNorm = NativeDspBridge.buildHighF0ModalProbe(m33NormPad, f0Pad, vPad)
-            val pF0 = FloatArray(tPad) { 240.0f }
-            val pPre = NativeDspBridge.synthesizeV5Pre(pNorm, pF0, vPad, nsfParams, DEFAULT_VOCODER_SEED, wideband = false)
-            val (pLm, pNlm) = runVocoderProbeBoth(tract2VoxFile, pNorm, pF0, vPad, spkEmb, pPre.excLogMag, tPad, pPre.frames)
+            val pNorm = NativeDspBridge.buildHighF0ModalProbe(m33Run, f0Run, vRun)
+            val pF0 = FloatArray(tRun) { 240.0f }
+            val pPre = NativeDspBridge.synthesizeV5Pre(pNorm, pF0, vRun, nsfParams, DEFAULT_VOCODER_SEED, wideband = false)
+            val (pLm, pNlm) = runVocoderProbeBoth(tract2VoxFile, pNorm, pF0, vRun, spkEmb, pPre.excLogMag, tRun, pPre.frames)
             NativeDspBridge.synthesizeV5WidePost(
-                m33Norm = m33NormPad,
-                f0Hz = f0Pad,
-                voiced = vPad,
+                m33Norm = m33Run,
+                f0Hz = f0Run,
+                voiced = vRun,
                 pre = pre,
                 logMag = lm,
                 deltaCos = dCos,
@@ -3445,8 +3557,28 @@ class CoreSynthesisPipeline(
             )
         }
 
-        val trim = EDGE_FRAMES * nsfParams.hopCtrl
-        val targetLen = tCore * nsfParams.hopCtrl
+        val hop = nsfParams.hopCtrl
+        val rawPaddedWav = if (ancLen > 0) {
+            val sliceLen = tSliceEnd - tSliceStart
+            val ancSamples = ancLen * hop
+            val sliceSamples = sliceLen * hop
+            if (tSliceStart == 0 && tSliceEnd == tPad) {
+                FloatArray(tPad * hop) { idx -> rawRunWav.getOrElse(ancSamples + idx) { 0f } }
+            } else {
+                FloatArray(tPad * hop).also { full ->
+                    val dstOff = tSliceStart * hop
+                    val avail = min(sliceSamples, (rawRunWav.size - ancSamples).coerceAtLeast(0))
+                    if (avail > 0) {
+                        System.arraycopy(rawRunWav, ancSamples, full, dstOff, avail)
+                    }
+                }
+            }
+        } else {
+            rawRunWav
+        }
+
+        val trim = EDGE_FRAMES * hop
+        val targetLen = tCore * hop
         val trimmed = FloatArray(targetLen) { idx ->
             rawPaddedWav.getOrElse(trim + idx) { 0f }
         }

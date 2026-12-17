@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-16T18:45:00+08:00",
+  "updated_at": "2026-12-18T05:25:00+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.5",
-      "version_code": 11500,
-      "released_at": "2026-12-16",
-      "title": "VoxFigura Android v1.1.5",
-      "notes_markdown": "- 新增安卓端侧原生 MediaCodec（H.264 硬件加速 + 无头 EGL 精确帧时序 + AAC-LC 立体声）与 MediaMuxer Fast-Start MP4 封装后端，全面支持剪辑台 1080p 30/60fps MP4 成片导出、动态发音卡 MP4 导出及序列 M4A 音频导出；同步加固长视频导出防息屏、512 MiB SAF 大文件暂存与空间预检\n- 同步上游 v1.1.2 核心更新：声乐编曲台辅音抢拍精细拆分为清音字头提前、浊音与介音踩拍；朗读舞台底部长句按画布宽度动态自动分段与连续 IPA 方括号合并；语音合成送入剪辑台默认隐藏 V3 字幕轨并修复长序列逐帧预取、编曲 1 采样重叠与发音卡基频同步\n- 统一单一开源标准版交付与语音学术语「无闻除阻」，从应用移除试验推演音系，优化大文件保存进度提示、嵌套弹窗返回键层级及 IPA 字体冷启动预热",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.5-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.5",
+      "version": "1.1.6",
+      "version_code": 11600,
+      "released_at": "2026-12-18",
+      "title": "VoxFigura Android v1.1.6",
+      "notes_markdown": "- 同步上游 v1.1.3 三语国际化（简体中文 / English / 日本語）：完整同步三语工作台界面与英/日国际音标目录，联动移动端导航、设置入口、语言切换菜单及安卓原生更新/离线包管理与导出提示\n- 同步上游 v1.1.3 声学合成与流式后端改进：新增全曲跨段音色锚定（timbre_anchor）与未标注喉高漂移护栏，补齐神经流式跨段连续 26 Hz 二阶 Butterworth 高通滤波、/api/portable/locale 接口及剪辑台编码结构化错误码\n- 修复移动端启动加载卡片偏右不居中问题，修复语音合成顶部工具栏点击展开后第二排发送音频等按钮被裁切为窄条的布局问题",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.6-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.6",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 226888463
+      "size_bytes": 227793533
     },
     "lite": {
-      "version": "1.1.5",
-      "version_code": 11500,
-      "released_at": "2026-12-16",
-      "title": "VoxFigura Android Lite v1.1.5",
-      "notes_markdown": "- 新增安卓端侧原生 MediaCodec（H.264 硬件加速 + 无头 EGL 精确帧时序 + AAC-LC 立体声）与 MediaMuxer Fast-Start MP4 封装后端，全面支持剪辑台 1080p 30/60fps MP4 成片导出、动态发音卡 MP4 导出及序列 M4A 音频导出；同步加固长视频导出防息屏、512 MiB SAF 大文件暂存与空间预检\n- 同步上游 v1.1.2 核心更新：声乐编曲台辅音抢拍精细拆分为清音字头提前、浊音与介音踩拍；朗读舞台底部长句按画布宽度动态自动分段与连续 IPA 方括号合并；语音合成送入剪辑台默认隐藏 V3 字幕轨并修复长序列逐帧预取、编曲 1 采样重叠与发音卡基频同步\n- 统一单一开源标准版交付与语音学术语「无闻除阻」，从应用移除试验推演音系，优化大文件保存进度提示、嵌套弹窗返回键层级及 IPA 字体冷启动预热",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.5-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.5",
+      "version": "1.1.6",
+      "version_code": 11600,
+      "released_at": "2026-12-18",
+      "title": "VoxFigura Android Lite v1.1.6",
+      "notes_markdown": "- 同步上游 v1.1.3 三语国际化（简体中文 / English / 日本語）：完整同步三语工作台界面与英/日国际音标目录，联动移动端导航、设置入口、语言切换菜单及安卓原生更新/离线包管理与导出提示\n- 同步上游 v1.1.3 声学合成与流式后端改进：新增全曲跨段音色锚定（timbre_anchor）与未标注喉高漂移护栏，补齐神经流式跨段连续 26 Hz 二阶 Butterworth 高通滤波、/api/portable/locale 接口及剪辑台编码结构化错误码\n- 修复移动端启动加载卡片偏右不居中问题，修复语音合成顶部工具栏点击展开后第二排发送音频等按钮被裁切为窄条的布局问题",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.6-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.6",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 71496380
+      "size_bytes": 72401650
     }
   }
 }

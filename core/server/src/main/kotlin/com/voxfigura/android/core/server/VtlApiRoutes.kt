@@ -11,6 +11,8 @@ import com.voxfigura.android.core.engine.AudioPostProcessor
 import com.voxfigura.android.core.engine.CanonicalM33PoseBank
 import com.voxfigura.android.core.engine.CoreSynthesisPipeline
 import com.voxfigura.android.core.engine.IpaRecordingEditsHelper
+import com.voxfigura.android.core.engine.TimbreAnchorSpec
+import com.voxfigura.android.core.engine.TimbreAnchorSupport
 import com.voxfigura.android.core.engine.TrillModulator
 import com.voxfigura.android.core.engine.TrillSpanInput
 import com.voxfigura.android.core.engine.VtlContourRequest
@@ -551,7 +553,10 @@ internal fun Route.registerVtlApiRoutes(
         }
     }
 
-    suspend fun resolveAnnotationTrajectory(obj: JsonObject): ResolvedSynthTrajectory {
+    suspend fun resolveAnnotationTrajectory(
+        obj: JsonObject,
+        timbreAnchor: TimbreAnchorSpec? = null,
+    ): ResolvedSynthTrajectory {
         val predictArt = obj["predict_articulation"].booleanOrNull() ?: false
         val refInpaint = obj["reference_inpaint"].booleanOrNull() ?: false
         val rawRefPhys = obj["reference_m33_phys_50hz"]
@@ -916,6 +921,7 @@ internal fun Route.registerVtlApiRoutes(
             bellModulated = bellModulated,
             trillModulated = trillModulated,
             hasSegmentEdits = hasSegmentEdits,
+            timbreAnchor = timbreAnchor,
         )
         val solved = withContext(heavyDispatcher) {
             synthesisPipeline.solveAnnotationTrajectory(req)
@@ -959,7 +965,13 @@ internal fun Route.registerVtlApiRoutes(
             SpeakerProfile.MALE_JD2
         }
 
-        val resolved = runCatching { resolveAnnotationTrajectory(obj) }.getOrElse { err ->
+        val (timbreAnchor, taErr) = VtlRequestParser.validateTimbreAnchor(obj["timbre_anchor"])
+        if (taErr != null) {
+            ServerSecurityGuard.respondError(call, HttpStatusCode.BadRequest, taErr.first, taErr.third, field = taErr.second)
+            return@post
+        }
+
+        val resolved = runCatching { resolveAnnotationTrajectory(obj, timbreAnchor) }.getOrElse { err ->
             val msg = err.message ?: "合成参数无效"
             val isMissingModel = msg.contains("未就绪")
             val isOutOfRange = msg.contains("超出 60 秒单窗上限") || msg.contains("为空（0 帧）")
@@ -985,6 +997,7 @@ internal fun Route.registerVtlApiRoutes(
                     track50 = track50,
                     speakerProfile = spkProf,
                     customSpeakerEmb = customSpkEmb,
+                    timbreAnchor = timbreAnchor,
                 )
             }
         }.getOrElse { err ->
@@ -1073,13 +1086,19 @@ internal fun Route.registerVtlApiRoutes(
             SpeakerProfile.MALE_JD2
         }
 
+        val (timbreAnchor, taErr) = VtlRequestParser.validateTimbreAnchor(obj["timbre_anchor"])
+        if (taErr != null) {
+            ServerSecurityGuard.respondError(call, HttpStatusCode.BadRequest, taErr.first, taErr.third, field = taErr.second)
+            return@post
+        }
+
         // Pre-verify Tract2Vox model availability BEFORE resolving/flushing headers
         if (withContext(Dispatchers.IO) { services.sessionManager?.resolveModelFilePublic("Tract2Vox-Lite.onnx") } == null) {
             ServerSecurityGuard.respondError(call, HttpStatusCode.ServiceUnavailable, "model_unavailable", "核心神经声码器未就绪", model = "Tract2Vox-Lite")
             return@post
         }
 
-        val resolved = runCatching { resolveAnnotationTrajectory(obj) }.getOrElse { err ->
+        val resolved = runCatching { resolveAnnotationTrajectory(obj, timbreAnchor) }.getOrElse { err ->
             val msg = err.message ?: "流式合成参数无效"
             val isMissingModel = msg.contains("未就绪")
             val isOutOfRange = msg.contains("超出 60 秒单窗上限") || msg.contains("为空（0 帧）")
@@ -1148,6 +1167,7 @@ internal fun Route.registerVtlApiRoutes(
             val t0 = System.currentTimeMillis()
             var writtenSamples = 0
             var streamGain: Double? = null
+            val streamHpf = AudioPostProcessor.StreamingHighPass26Hz(sampleRate = 48_000)
             try {
                 withContext(heavyDispatcher) {
                     synthesisPipeline.synthesizeFromControlTrackStream(
@@ -1155,14 +1175,20 @@ internal fun Route.registerVtlApiRoutes(
                         speakerProfile = spkProf,
                         customSpeakerEmb = customSpkEmb,
                         chunkFrames50Hz = chunkFrames,
+                        timbreAnchor = timbreAnchor,
                     ) { chunkIdx, pcm48k, isFinal ->
                         currentCoroutineContext().ensureActive()
                         val remaining = (totalSamples - writtenSamples).coerceAtLeast(0)
                         if (remaining == 0) return@synthesizeFromControlTrackStream
                         val nValid = if (isFinal) remaining else min(pcm48k.size, remaining)
+                        val paddedChunk = if (pcm48k.size >= nValid) {
+                            pcm48k
+                        } else {
+                            FloatArray(nValid) { idx -> if (idx < pcm48k.size) pcm48k[idx] else 0f }
+                        }
+                        val filtered = streamHpf.process(paddedChunk, nValid)
                         val gated = FloatArray(nValid) { idx ->
-                            val s = if (idx < pcm48k.size) pcm48k[idx] else 0f
-                            s * gate48[writtenSamples + idx]
+                            filtered[idx] * gate48[writtenSamples + idx]
                         }
                         val gained = if (audioGain != "original") {
                             if (streamGain == null) {
@@ -1599,6 +1625,94 @@ internal object VtlRequestParser {
     )
     private val M27_IDX = M33Contract.M27_NAMES.withIndex().associate { (i, n) -> n to i }
     private val T19_IDX = TRACT19_JD2_NAMES.withIndex().associate { (i, n) -> n to i }
+
+    fun validateTimbreAnchor(
+        elem: JsonElement?,
+        field: String = "timbre_anchor",
+    ): Pair<TimbreAnchorSpec?, Triple<String, String, String>?> {
+        if (elem == null || elem is JsonNull) return null to null
+        val obj = elem as? JsonObject
+            ?: return null to Triple("validation_error", field, "$field 须为对象")
+
+        val verElem = obj["version"]
+        val version = if (verElem == null || verElem is JsonNull) {
+            1
+        } else {
+            val prim = verElem as? JsonPrimitive
+            if (prim == null || prim.isString || prim.booleanOrNull() != null) {
+                return null to Triple("validation_error", "$field.version", "$field.version 仅支持 1")
+            }
+            prim.intOrNull() ?: return null to Triple("validation_error", "$field.version", "$field.version 仅支持 1")
+        }
+        if (version != 1) {
+            return null to Triple("validation_error", "$field.version", "$field.version 仅支持 1")
+        }
+
+        val f0Arr = obj["f0_quantiles_hz"] as? JsonArray
+        val prArr = obj["pressure_quantiles_pa"] as? JsonArray
+        if (f0Arr == null || prArr == null || f0Arr.size !in 2..8 || f0Arr.size != prArr.size) {
+            return null to Triple("validation_error", field, "$field 须包含 2–8 个等长的 f0_quantiles_hz 与 pressure_quantiles_pa")
+        }
+
+        val tol = TimbreAnchorSupport.CONTROL_TOL
+        val f0List = DoubleArray(f0Arr.size)
+        val prList = DoubleArray(prArr.size)
+        for (idx in f0Arr.indices) {
+            val f0Prim = f0Arr[idx] as? JsonPrimitive
+            val f0Val = if (f0Prim != null && !f0Prim.isString && f0Prim.booleanOrNull() == null) f0Prim.doubleOrNull() else null
+            if (f0Val == null || !f0Val.isFinite() || f0Val < 40.0 - tol || f0Val > 600.0 + tol) {
+                return null to Triple(
+                    "out_of_range",
+                    "$field.f0_quantiles_hz[$idx]",
+                    "$field.f0_quantiles_hz[$idx] 必须在 [40.0, 600.0] Hz 范围内",
+                )
+            }
+            val prPrim = prArr[idx] as? JsonPrimitive
+            val prVal = if (prPrim != null && !prPrim.isString && prPrim.booleanOrNull() == null) prPrim.doubleOrNull() else null
+            if (prVal == null || !prVal.isFinite() || prVal < 0.0 - tol || prVal > 1600.0 + tol) {
+                return null to Triple(
+                    "out_of_range",
+                    "$field.pressure_quantiles_pa[$idx]",
+                    "$field.pressure_quantiles_pa[$idx] 必须在 [0.0, 1600.0] Pa 范围内",
+                )
+            }
+            f0List[idx] = f0Val.coerceIn(40.0, 600.0)
+            prList[idx] = prVal.coerceIn(0.0, 1600.0)
+        }
+
+        val fpsElem = obj["frames_per_step"]
+        val fps = if (fpsElem == null || fpsElem is JsonNull) {
+            25
+        } else {
+            val prim = fpsElem as? JsonPrimitive
+            val v = if (prim != null && !prim.isString && prim.booleanOrNull() == null) prim.intOrNull() else null
+            if (v == null || v !in 10..40) {
+                return null to Triple("out_of_range", "$field.frames_per_step", "$field.frames_per_step 必须在 [10, 40] frames 范围内")
+            }
+            v
+        }
+
+        val silElem = obj["silence_frames"]
+        val sil = if (silElem == null || silElem is JsonNull) {
+            25
+        } else {
+            val prim = silElem as? JsonPrimitive
+            val v = if (prim != null && !prim.isString && prim.booleanOrNull() == null) prim.intOrNull() else null
+            if (v == null || v !in 10..50) {
+                return null to Triple("out_of_range", "$field.silence_frames", "$field.silence_frames 必须在 [10, 50] frames 范围内")
+            }
+            v
+        }
+
+        val spec = TimbreAnchorSupport.validate(
+            version = 1,
+            f0QuantilesHz = f0List,
+            pressureQuantilesPa = prList,
+            framesPerStep = fps,
+            silenceFrames = sil,
+        )
+        return spec to null
+    }
 
     fun parseVoqsSource14(obj: JsonObject): Array<FloatArray?>? {
         val arr = obj["voqs_m33_source14_50hz"].asJsonArrayOrNull() ?: return null

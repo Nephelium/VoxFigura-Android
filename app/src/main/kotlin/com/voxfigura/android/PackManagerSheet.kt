@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PackManagerSheet(
     packManager: PackManager,
+    locale: AndroidUiLocale = AndroidUiLocale.ZH_CN,
     onDismiss: () -> Unit,
 ) {
     val c = VoxTheme.colors
@@ -62,9 +63,9 @@ fun PackManagerSheet(
 
     LaunchedEffect(selectedLicenseRel) {
         val rel = selectedLicenseRel ?: return@LaunchedEffect
-        licenseText = "正在读取许可正文..."
+        licenseText = locale.pick("正在读取许可正文...", "Loading license text…", "ライセンス本文を読み込み中…")
         licenseText = runCatching { packManager.readLicenseTextAsync(rel) }
-            .getOrElse { err -> "读取失败: ${err.message}" }
+            .getOrElse { err -> locale.pick("读取失败: ${err.message}", "Failed to read: ${err.message}", "読み取り失敗: ${err.message}") }
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -72,11 +73,11 @@ fun PackManagerSheet(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                importNotice = "正在流式校验本地资源包 SHA-256..."
+                importNotice = locale.pick("正在流式校验本地资源包 SHA-256...", "Verifying local pack SHA-256…", "ローカルパックの SHA-256 を検証中…")
                 val res = packManager.importLocalFile(uri)
                 importNotice = res.fold(
-                    onSuccess = { spec -> "已导入并验签通过: ${spec.id}" },
-                    onFailure = { err -> "导入失败: ${err.message}" },
+                    onSuccess = { spec -> locale.pick("已导入并验签通过: ${spec.id}", "Imported and verified: ${spec.id}", "取り込み・検証完了: ${spec.id}") },
+                    onFailure = { err -> locale.pick("导入失败: ${err.message}", "Import failed: ${err.message}", "取り込み失敗: ${err.message}") },
                 )
             }
         }
@@ -101,12 +102,23 @@ fun PackManagerSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("模型与资源包管理", style = VoxTheme.type.dialectHead)
+                    Text(
+                        locale.pick("模型与资源包管理", "Model & Resource Packs", "モデル・リソースパック管理"),
+                        style = VoxTheme.type.dialectHead,
+                    )
                     Text(
                         text = if (BuildConfig.BUNDLED_OFFLINE_MODELS) {
-                            "全量离线内置版（支持本地导入更新模型）"
+                            locale.pick(
+                                "全量离线内置版（支持本地导入更新模型）",
+                                "Offline Full Edition (supports local ONNX import)",
+                                "オフライン完全版（ローカル ONNX 取り込み対応）",
+                            )
                         } else {
-                            "国内站 + GitHub CDN 自动回退 · SHA-256 断点续传"
+                            locale.pick(
+                                "国内站 + GitHub CDN 自动回退 · SHA-256 断点续传",
+                                "Official Server + GitHub CDN fallback · Resumable SHA-256",
+                                "公式サーバー + GitHub CDN 自動フォールバック · SHA-256 再開対応",
+                            )
                         },
                         style = VoxTheme.type.label,
                     )
@@ -116,7 +128,10 @@ fun PackManagerSheet(
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("本地导入", style = VoxTheme.type.label.copy(color = c.accent))
+                    Text(
+                        locale.pick("本地导入", "Import Local", "ローカル取込"),
+                        style = VoxTheme.type.label.copy(color = c.accent),
+                    )
                 }
             }
 
@@ -135,11 +150,16 @@ fun PackManagerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(packId.titleZh, style = VoxTheme.type.body.copy(fontWeight = FontWeight.SemiBold))
+                            Text(packId.localizedTitle(locale), style = VoxTheme.type.body.copy(fontWeight = FontWeight.SemiBold))
+                            val baseSub = packId.localizedSubtitle(locale)
                             val sub = if (isVoiceCloneLocked) {
-                                "${packId.subtitleZh} · 需在「声道重建」签署知情同意解锁"
+                                locale.pick(
+                                    "$baseSub · 需在「声道重建」签署知情同意解锁",
+                                    "$baseSub · Consent required in Tract Inversion to unlock",
+                                    "$baseSub · 「声道逆推定」での同意後に利用可能",
+                                )
                             } else {
-                                packId.subtitleZh
+                                baseSub
                             }
                             Text(sub, style = VoxTheme.type.label)
                         }
@@ -148,9 +168,9 @@ fun PackManagerSheet(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     VoxPill(
                                         text = when {
-                                            isVoiceCloneLocked -> "内置待解锁"
-                                            state.isBundled -> "已内置 · 离线就绪"
-                                            else -> "已校验"
+                                            isVoiceCloneLocked -> locale.pick("内置待解锁", "Locked", "ロック中")
+                                            state.isBundled -> locale.pick("已内置 · 离线就绪", "Bundled · Ready", "内蔵済み")
+                                            else -> locale.pick("已校验", "Verified", "検証済み")
                                         },
                                         selected = true,
                                         accentColor = if (isVoiceCloneLocked) VoxTheme.anatomy.f0Curve else VoxTheme.anatomy.verifiedOk,
@@ -161,7 +181,7 @@ fun PackManagerSheet(
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         ) {
-                                            Text("卸载", style = VoxTheme.type.label)
+                                            Text(locale.pick("卸载", "Remove", "削除"), style = VoxTheme.type.label)
                                         }
                                     }
                                 }
@@ -172,11 +192,14 @@ fun PackManagerSheet(
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 ) {
-                                    Text("取消", style = VoxTheme.type.label.copy(color = VoxTheme.anatomy.playheadAlert))
+                                    Text(
+                                        locale.pick("取消", "Cancel", "中止"),
+                                        style = VoxTheme.type.label.copy(color = VoxTheme.anatomy.playheadAlert),
+                                    )
                                 }
                             }
                             PackInstallState.Verifying -> {
-                                VoxPill(text = "验签中", selected = true)
+                                VoxPill(text = locale.pick("验签中", "Verifying", "検証中"), selected = true)
                             }
                             else -> {
                                 Button(
@@ -213,8 +236,12 @@ fun PackManagerSheet(
 
             val licenseFiles = remember { packManager.listLicenseAssets() }
             VoxSectionHeader(
-                title = "开源许可与第三方归属（GPL-3.0-or-later + CC-BY-SA-4.0）",
-                trailing = "${licenseFiles.size} 份",
+                title = locale.pick(
+                    "开源许可与第三方归属（GPL-3.0-or-later + CC-BY-SA-4.0）",
+                    "Open-Source Licenses & Attribution (GPL-3.0-or-later + CC-BY-SA-4.0)",
+                    "オープンソースライセンスと帰属（GPL-3.0-or-later + CC-BY-SA-4.0）",
+                ),
+                trailing = locale.pick("${licenseFiles.size} 份", "${licenseFiles.size} files", "${licenseFiles.size} 件"),
             )
             Row(
                 modifier = Modifier

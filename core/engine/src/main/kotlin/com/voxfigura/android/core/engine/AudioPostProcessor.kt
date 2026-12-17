@@ -16,6 +16,137 @@ import kotlin.math.tanh
 object AudioPostProcessor {
 
     /**
+     * Continuous Float64 26 Hz 2nd-order Butterworth high-pass filter matching upstream
+     * `engine/m27_bridge.py:1320-1370` & `src/data/browser-vocoder-audio.ts:95-134`.
+     * Supports both sequential chunk processing and overlap-aware state bookmarking.
+     */
+    class StreamingHighPass26Hz(sampleRate: Int = 48_000, cutoffHz: Double = 26.0) {
+        private val b0: Double
+        private val b1: Double
+        private val b2: Double
+        private val a1: Double
+        private val a2: Double
+
+        private var z1: Double = 0.0
+        private var z2: Double = 0.0
+        private var hasTailBookmark: Boolean = false
+        private var tailStartSample: Int = -1
+        private var tailZ1: Double = 0.0
+        private var tailZ2: Double = 0.0
+
+        init {
+            require(sampleRate > 0) { "sampleRate must be > 0" }
+            val w0 = 2.0 * PI * cutoffHz / sampleRate.toDouble()
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / kotlin.math.sqrt(2.0)
+            val a0 = 1.0 + alpha
+            b0 = (1.0 + cosW0) * 0.5 / a0
+            b1 = -(1.0 + cosW0) / a0
+            b2 = b0
+            a1 = (-2.0 * cosW0) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        /**
+         * Filters sequential non-overlapping samples `[0, count)` in Float64 and updates filter state.
+         */
+        fun process(samples: FloatArray, count: Int = samples.size): FloatArray {
+            val n = min(count, samples.size).coerceAtLeast(0)
+            if (n == 0) return FloatArray(0)
+            val out = FloatArray(n)
+            var s1 = z1
+            var s2 = z2
+            for (i in 0 until n) {
+                val raw = samples[i].toDouble()
+                val x = if (raw.isFinite()) raw else 0.0
+                val y = b0 * x + s1
+                s1 = b1 * x - a1 * y + s2
+                s2 = b2 * x - a2 * y
+                out[i] = if (y.isFinite()) y.toFloat() else 0f
+            }
+            z1 = s1
+            z2 = s2
+            hasTailBookmark = false
+            tailStartSample = -1
+            return out
+        }
+
+        /**
+         * Overlap-aware streaming filter matching upstream `m27_bridge.py`:
+         * filters `[0, overlapLeftSamples)` using the bookmarked tail state from the previous chunk
+         * (without advancing main state), then filters `[overlapLeftSamples, count)` continuously
+         * while bookmarking state `overlapWindowSamples` before the chunk end for the next chunk.
+         */
+        fun processChunk(
+            samples: FloatArray,
+            startSample: Int,
+            overlapLeftSamples: Int = 0,
+            overlapWindowSamples: Int = 480,
+            count: Int = samples.size,
+        ): FloatArray {
+            val n = min(count, samples.size).coerceAtLeast(0)
+            if (n == 0) return FloatArray(0)
+            val overlapEff = overlapLeftSamples.coerceIn(0, n)
+            val out = FloatArray(n)
+
+            if (overlapEff > 0) {
+                var ov1 = if (hasTailBookmark && tailStartSample == startSample) tailZ1 else z1
+                var ov2 = if (hasTailBookmark && tailStartSample == startSample) tailZ2 else z2
+                for (i in 0 until overlapEff) {
+                    val raw = samples[i].toDouble()
+                    val x = if (raw.isFinite()) raw else 0.0
+                    val y = b0 * x + ov1
+                    ov1 = b1 * x - a1 * y + ov2
+                    ov2 = b2 * x - a2 * y
+                    out[i] = if (y.isFinite()) y.toFloat() else 0f
+                }
+            }
+
+            val coreN = n - overlapEff
+            val coreStartAbs = startSample + overlapEff
+            var s1 = z1
+            var s2 = z2
+            if (coreN >= overlapWindowSamples && overlapWindowSamples > 0) {
+                val splitAt = coreN - overlapWindowSamples
+                for (i in 0 until splitAt) {
+                    val raw = samples[overlapEff + i].toDouble()
+                    val x = if (raw.isFinite()) raw else 0.0
+                    val y = b0 * x + s1
+                    s1 = b1 * x - a1 * y + s2
+                    s2 = b2 * x - a2 * y
+                    out[overlapEff + i] = if (y.isFinite()) y.toFloat() else 0f
+                }
+                hasTailBookmark = true
+                tailStartSample = coreStartAbs + splitAt
+                tailZ1 = s1
+                tailZ2 = s2
+                for (i in splitAt until coreN) {
+                    val raw = samples[overlapEff + i].toDouble()
+                    val x = if (raw.isFinite()) raw else 0.0
+                    val y = b0 * x + s1
+                    s1 = b1 * x - a1 * y + s2
+                    s2 = b2 * x - a2 * y
+                    out[overlapEff + i] = if (y.isFinite()) y.toFloat() else 0f
+                }
+            } else if (coreN > 0) {
+                hasTailBookmark = false
+                tailStartSample = -1
+                for (i in 0 until coreN) {
+                    val raw = samples[overlapEff + i].toDouble()
+                    val x = if (raw.isFinite()) raw else 0.0
+                    val y = b0 * x + s1
+                    s1 = b1 * x - a1 * y + s2
+                    s2 = b2 * x - a2 * y
+                    out[overlapEff + i] = if (y.isFinite()) y.toFloat() else 0f
+                }
+            }
+            z1 = s1
+            z2 = s2
+            return out
+        }
+    }
+
+    /**
      * Ports upstream `finish_synthesis`: applies a 26 Hz 2nd-order Butterworth high-pass
      * filter in Float64, zeroes samples where `pressurePa <= 0`, and applies 5 ms sin²
      * ramps on active pressure edges while preserving exact `sampleCount`.

@@ -35,18 +35,217 @@
     }
   }
 
-  var NAV_MATCHERS = {
-    home: ['首页'],
-    explore: ['发音探索'],
-    main: ['语音合成'],
-    ipa: ['国际音标表 Plus', '国际音标'],
-    m27: ['声道动态重建', '声道动态'],
-    mixer: ['发声调音台'],
-    continuum: ['声道连续统', '连续统'],
-    dialect: ['发音词典管理', '发音词典', '方言调型'],
-    arranger: ['编曲', '逐字简谱'],
-    stage: ['剪辑', '多轨剪辑']
+  var lastAppliedLocale = '';
+  var lastNativeLocale = '';
+
+  function normalizeUiLocale(raw) {
+    var s = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+    if (s === 'ja' || s.indexOf('ja-') === 0 || s === 'jp') return 'ja';
+    if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+    if (s === 'zh' || s.indexOf('zh-') === 0) return 'zh-CN';
+    return '';
+  }
+
+  function getUiLocale() {
+    var root = document.documentElement;
+    var loc = normalizeUiLocale(root && (root.dataset.locale || root.lang));
+    if (loc) return loc;
+    try {
+      loc = normalizeUiLocale(window.localStorage.getItem('vc.locale.v1'));
+      if (loc) return loc;
+    } catch (_e) {}
+    return normalizeUiLocale(navigator.language) || 'zh-CN';
+  }
+
+  var I18N = {
+    'nav.aria': ['手机主导航', 'Mobile Navigation', 'モバイルナビゲーション'],
+    'nav.main': ['合成', 'Synth', '合成'],
+    'nav.ipa': ['音标', 'IPA', 'IPA'],
+    'nav.dialect': ['词典', 'Lexicon', '辞書'],
+    'nav.arranger': ['编曲', 'Arrange', '編曲'],
+    'nav.more': ['更多', 'More', 'その他'],
+    'more.aria': ['更多工作台与方向设置', 'More Workspaces & Orientation', 'その他のツールと画面向き'],
+    'more.head': ['全部工作台与系统工具', 'All Workspaces & Tools', 'すべてのツールと設定'],
+    'more.close': ['收起', 'Close', '閉じる'],
+    'more.home': ['首页', 'Home', 'ホーム'],
+    'more.explore': ['发音探索', 'Explore', '発音探索'],
+    'more.m27': ['声道动态重建', 'Tract Inversion', '声道逆推定'],
+    'more.mixer': ['发声调音台', 'Voice Mixer', '発声ミキサー'],
+    'more.continuum': ['声道连续统', 'Continuum', '声道連続体'],
+    'more.stage': ['多轨剪辑', 'Stage Editor', 'ステージ編集'],
+    'more.settings': ['应用设置', 'Settings', '設定'],
+    'more.packs': ['离线模型包', 'Model Packs', 'モデルパック'],
+    'more.update': ['检查更新', 'Check Updates', '更新を確認'],
+    'more.about': ['使用说明与关于', 'Guide & About', 'ガイド・情報'],
+    'more.orientLabel': ['屏幕方向', 'Orientation', '画面の向き'],
+    'more.desktopNote': [
+      '提示：完整键盘快捷键与离线语音识别转写可在桌面 EXE 版使用；剪辑台与发音卡 MP4 导出已在安卓端原生支持。',
+      'Tip: Full keyboard shortcuts and offline ASR live on Desktop; native Stage & Pronunciation Card MP4 export is supported on Android.',
+      'ヒント：ショートカット全般とオフライン ASR はデスクトップ版で利用できます。ステージ・発音カードの MP4 書き出しは Android でネイティブ対応済みです。'
+    ],
+    'orient.auto': ['自动', 'Auto', '自動'],
+    'orient.portrait': ['竖屏', 'Portrait', '縦画面'],
+    'orient.landscape': ['横屏', 'Landscape', '横画面'],
+    'orient.exitLs': ['退出横屏', 'Exit Land.', '横画面終了'],
+    'orient.enterLs': ['横屏', 'Landscape', '横画面'],
+    'orient.enterLsArr': ['横屏编曲', 'Landscape', '横画面編曲'],
+    'orient.enterLsStage': ['横屏剪辑', 'Landscape', '横画面編集'],
+    'orient.tablet': ['平板', 'Tablet', 'タブレット'],
+    'orient.phone': ['手机', 'Phone', 'スマホ'],
+    'tier.compact': ['紧凑屏', 'Compact', 'コンパクト'],
+    'tier.standard': ['标准屏', 'Standard', '標準'],
+    'tier.large': ['大屏', 'Large', '大画面'],
+    'common.close': ['关闭', 'Close', '閉じる'],
+    'common.done': ['完成', 'Done', '完了'],
+    'common.collapse': ['收起', 'Hide', '閉じる'],
+    'common.undo': ['撤销', 'Undo', '元に戻す'],
+    'common.redo': ['重做', 'Redo', 'やり直す'],
+    'history.groupAria': ['局部历史操作', 'Local History Controls', 'ローカル履歴操作'],
+    'rm.moreOpen': ['收起 ▴', 'Less ▴', '閉じる ▴'],
+    'rm.moreClosed': ['更多 ▾', 'More ▾', '詳細 ▾'],
+    'rm.g2pOpen': ['收起 ▴', 'Less ▴', '閉じる ▴'],
+    'rm.g2pClosed': ['展开 ▾', 'Tools ▾', '展開 ▾'],
+    'rm.tabTract': ['声道剖面', 'Tract', '声道断面'],
+    'rm.tabTrio': ['声学分析', 'Acoustics', '音響分析'],
+    'rm.tabIpa': ['音素替换', 'Phones', '音素置換'],
+    'rm.balAria': ['上下分屏比例', 'Split Ratio', '上下比率'],
+    'rm.balTract': ['大声道', 'Tract+', '声道大'],
+    'rm.balBalanced': ['均衡', 'Split', '均等'],
+    'rm.balTimeline': ['大时间轴', 'Track+', '時間軸大'],
+    'rt.trayPhon': ['发声', 'Voice', '発声'],
+    'rt.trayPs': ['下压', 'Ps', '声圧'],
+    'rt.trayCloseAria': ['收起轨道工具', 'Hide track tools', 'トラックツールを閉じる'],
+    'rt.gearTitle': ['展开或收起该轨道控制胶囊', 'Toggle track tool pills', 'トラック操作を展開/折りたたみ'],
+    'rt.gearLbl': ['调▾', 'Ctl▾', '調▾'],
+    'rt.armRange': ['已激活 · 框选区间', 'Active · Select Range', '操作中 · 範囲選択'],
+    'rt.armF0Draw': ['已激活 · 手绘基频', 'Active · Draw F0', '操作中 · F0 手描き'],
+    'rt.armF0': ['已激活 · 基频靶点/选区', 'Active · F0 Targets', '操作中 · F0 編集'],
+    'rt.armTg': ['已激活 · 音节/音素边界', 'Active · Phone Bounds', '操作中 · 音素境界'],
+    'rt.armPhon': ['已激活 · 发声态锚点', 'Active · Voice Anchors', '操作中 · 発声アンカー'],
+    'rt.armPsDraw': ['已激活 · 手绘下压', 'Active · Draw Pressure', '操作中 · 声圧手描き'],
+    'rt.armPs': ['已激活 · 声门下压', 'Active · Pressure', '操作中 · 声門下圧'],
+    'ipa.filterClosed': ['筛选 ▾', 'Filter ▾', '絞り込み ▾'],
+    'ipa.filterOpen': ['收起 ▴', 'Hide ▴', '閉じる ▴'],
+    'ipa.viewArt': ['查看构音', 'Articulation', '調音詳細'],
+    'ipa.tapHint': ['点击音标播放或查看详情', 'Tap IPA to play or inspect', '記号をタップして再生・詳細表示'],
+    'ipa.detailOpen': ['详情 ▾', 'Info ▾', '詳細 ▾'],
+    'ipa.detailClosed': ['声道·详情 ▴', 'Tract · Info ▴', '声道・詳細 ▴'],
+    'ipa.waveOpen': ['波形 ▾', 'Wave ▾', '波形 ▾'],
+    'ipa.waveClosed': ['波形·下载 ▴', 'Wave · Save ▴', '波形・保存 ▴'],
+    'ipa.sheetTitle': ['构音细节与 2D 声道', 'Articulation & 2D Tract', '調音詳細と 2D 声道'],
+    'ipa.sheetClose': ['收起 ▾', 'Hide ▾', '閉じる ▾'],
+    'ipa.dockSymTitle': ['查看当前音标详情', 'Inspect current IPA symbol', '現在の記号詳細を表示'],
+    'pd.tabLib': ['词典库', 'Lexicons', '辞書一覧'],
+    'pd.tabList': ['词条·音典', 'Entries', '項目・音典'],
+    'pd.tabEditor': ['详情·编辑', 'Edit', '詳細・編集'],
+    'pd.tabEditorDia': ['编辑·变调', 'Edit · Sandhi', '編集・変調'],
+    'pd.tabTools': ['工具·引用', 'Tools', 'ツール'],
+    'pd.tabToolsDia': ['调型·工具', 'Tones · Tools', '声調・ツール'],
+    'pd.drawerBtn': ['词典抽屉', 'Lexicons', '辞書一覧'],
+    'pd.mcpHint': [
+      'Android 端可直接切到上方「官方仓库按点下载」在线搜索拉取单张方言/古音表，或点上方「选择本地 MCPDict.APK 或 mcpdict.db」从手机文件管理器离线挂载整包。',
+      'On Android, switch to Official Repo above to download individual dialect/historical tables online, or tap Select Local MCPDict.APK / mcpdict.db to mount an offline database from storage.',
+      'Android では上の「公式リポジトリ」から方言・古漢語単字表を個別取得するか、「ローカル MCPDict.APK / mcpdict.db を選択」で端末内の辞書をオフラインマウントできます。'
+    ],
+    'm27.tabCtrl': ['录音与控制', 'Audio & Ctl', '録音・操作'],
+    'm27.tabCenter': ['语谱与轨迹', 'Spec & Track', 'スペクトル'],
+    'm27.tabRight': ['声道解剖', 'Anatomy', '声道解剖'],
+    'm27.drawerBtn': ['录音控制抽屉', 'Controls', '操作パネル'],
+    'mx.tabRail': ['音源与预设', 'Presets', '音源・プリセット'],
+    'mx.tabStage': ['调制曲线', 'Curves', '変調カーブ'],
+    'mx.tabAll': ['全览', 'All', '一覧'],
+    'mx.chipTitle': ['点击切换目标发声态或查看音源设置', 'Tap to switch voice quality preset or source settings', 'タップして発声型プリセットや音源設定を切替'],
+    'mx.defaultChip': ['VoQS 预设', 'VoQS Preset', 'VoQS プリセット'],
+    'cont.tabLeft': ['端点与参数', 'Controls', '端点・設定'],
+    'cont.tabGrid': ['连续统矩阵', 'Matrix', '連続体行列'],
+    'cont.collapse': ['收起参数栏', 'Hide Panel', '設定を閉じる'],
+    'cont.expand': ['展开参数栏', 'Show Panel', '設定を開く'],
+    'ss.hideMon': ['收起监看', 'Hide Preview', 'モニター隠す'],
+    'ss.showMon': ['展开监看', 'Show Preview', 'モニター表示'],
+    'ss.media': ['素材', 'Media', '素材'],
+    'ss.inspector': ['属性', 'Inspect', '属性'],
+    'arr.lyricsClosed': ['歌词·声部 ▾', 'Lyrics ▾', '歌詞・パート ▾'],
+    'arr.lyricsOpen': ['收起歌词 ▴', 'Hide Lyrics ▴', '歌詞閉じる ▴'],
+    'arr.toolsClosed': ['工具·缩放 ▾', 'Tools ▾', 'ツール・拡大 ▾'],
+    'arr.toolsOpen': ['收起缩放 ▴', 'Hide Tools ▴', 'ツール閉じる ▴'],
+    'arr.drawerBtn': ['轨/词抽屉', 'Tracks', 'トラック'],
+    'arr.touchAria': ['触控模式', 'Touch Mode', 'タッチモード'],
+    'arr.browse': ['浏览', 'Pan', '閲覧'],
+    'arr.edit': ['编辑', 'Edit', '編集'],
+    'arr.draw': ['画笔', 'Draw', '描画'],
+    'arr.armedAria': ['音符微调', 'Note Fine-Tuning', 'ノート微調整'],
+    'arr.selectedPrefix': ['已选: ', 'Sel: ', '選択: '],
+    'arr.selectedFallback': ['已选音符', 'Selected Note', '選択ノート'],
+    'arr.actVoice': ['微调', 'Tune', '微調整'],
+    'arr.actLyric': ['改词', 'Lyric', '歌詞'],
+    'arr.actDel': ['删音', 'Del', '削除'],
+    'arr.doneAria': ['完成选择', 'Finish selection', '選択を完了'],
+    'arr.keyHint': ['请切至「编辑」点琴键定音', 'Switch to Edit mode to audition piano keys', '「編集」モードに切り替えると鍵盤を試聴できます'],
+    'pex.reader': ['阅读', 'Reader', '閲覧'],
+    'pex.audition': ['声道', 'Tract', '声道'],
+    'pex.compare': ['双音对比', 'A/B', '比較'],
+    'pex.searchClosed': ['检索·导入 ▾', 'Search ▾', '検索・取込 ▾'],
+    'pex.searchOpen': ['收起检索 ▴', 'Hide Search ▴', '検索閉じる ▴'],
+    'pex.filterClosed': ['筛选 ▾', 'Filter ▾', '絞込 ▾'],
+    'pex.filterOpen': ['收起筛选 ▴', 'Hide Filter ▴', '絞込閉じる ▴'],
+    'pex.guide': ['说明', 'Guide', '説明'],
+    'pex.play': ['试听', 'Play', '試聴'],
+    'pex.pinA': ['设为 A', 'Pin A', 'A に設定'],
+    'pex.pinB': ['设为 B', 'Pin B', 'B に設定'],
+    'pex.openTract': ['声道·韵律 ▸', 'Tract ▸', '声道・韻律 ▸'],
+    'set.updateSourceDesc': [
+      'Android 端更新下载源（自动双源 / 官方服务器国内推荐 / GitHub 海外或代理）请在右侧「检查更新」原生更新面板中切换，国内直连异常时可一键切回官方服务器。',
+      'On Android, switch update download mirrors (Auto / Official Server / GitHub Releases) inside the native Check Updates panel on the right.',
+      'Android 版の更新ダウンロード元（自動 / 公式サーバー / GitHub Releases）は右側のネイティブ「更新を確認」パネルから切り替えられます。'
+    ],
+    'set.orientHead': ['Android 设备形态与屏幕方向', 'Android Device & Screen Orientation', 'Android 端末と画面の向き'],
+    'set.orientKey': ['默认屏幕方向', 'Default Screen Orientation', '既定の画面の向き'],
+    'set.orientDesc': ['支持自动旋转或锁定竖屏/横屏，切换时保留全部编辑进度', 'Auto-rotate or lock Portrait / Landscape without losing edits', '自動回転または縦・横画面の固定に対応し、編集状態を保持します'],
+    'set.packsKey': ['离线神经网络模型包管理', 'Offline Neural Model Packs', 'オフラインモデルパック管理'],
+    'set.packsDesc': ['查看内置模型状态、分包下载进度或挂载自定义 ONNX 权重', 'Inspect bundled models, download packs, or import custom ONNX weights', '内蔵モデルの状態確認、追加ダウンロード、カスタム ONNX の取り込みを行えます'],
+    'set.packsBtn': ['管理模型包', 'Manage Packs', 'パック管理'],
+    'set.enginePacksKey': ['Android 离线模型包安装与同步', 'Android Offline Model Pack Manager', 'Android オフラインモデル管理'],
+    'set.enginePacksDesc': ['管理分包下载（核心合成 / 声道重建 / 48 kHz 降噪 / 声纹）或从手机存储导入自定义模型包', 'Manage on-demand packs (Core Synth / Tract Inversion / 48 kHz Denoise / Voiceprint) or import from storage', 'コア合成・声道逆推定・48 kHz ノイズ抑制・話者声紋パックの管理や端末からの取り込みを行えます'],
+    'set.enginePacksBtn': ['打开模型包管理器', 'Open Pack Manager', 'パック管理を開く'],
+    'export.ok': ['已保存导出文件', 'Export saved', 'ファイルを保存しました'],
+    'export.fail': ['导出未完成', 'Export did not finish', '書き出しを完了できませんでした']
   };
+
+  function tr(key) {
+    var entry = I18N[key];
+    if (!entry) return '';
+    var loc = getUiLocale();
+    if (loc === 'en') return entry[1] || entry[0];
+    if (loc === 'ja') return entry[2] || entry[0];
+    return entry[0];
+  }
+
+  function syncNativeLocale(force) {
+    var loc = getUiLocale();
+    if (!force && loc === lastNativeLocale) return;
+    lastNativeLocale = loc;
+    if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.setAppLocale === 'function') {
+      try { window.VoxFiguraAndroid.setAppLocale(loc); } catch (_e) {}
+    }
+  }
+
+  var NAV_MATCHERS = {
+    home: ['首页', 'Home', 'ホーム'],
+    explore: ['发音探索', 'Phonetics Explore', 'Explore', '発音探索'],
+    main: ['语音合成', 'Speech Synthesis', 'Synthesis', '音声合成'],
+    ipa: ['国际音标表 Plus', '国际音标', 'IPA Chart Plus', 'IPA Chart', '国際音声記号表 Plus', '国際音声記号'],
+    m27: ['声道动态重建', '声道动态', 'Tract Inversion', 'Dynamic Vocal-Tract', '声道逆推定', '声道動的'],
+    mixer: ['发声调音台', 'Voice Mixer', 'Voice Quality Mixer', '発声ミキサー'],
+    continuum: ['声道连续统', '连续统', 'Continuum', '声道連続体'],
+    dialect: ['发音词典管理', '发音词典', '方言调型', 'Pronunciation Lexicon', 'Lexicons', '発音辞書管理', '発音辞書'],
+    arranger: ['编曲', '逐字简谱', 'Vocal Arranger', 'Arranger', 'ボーカル編曲'],
+    stage: ['剪辑', '多轨剪辑', 'Stage & Editor', 'Stage', 'ステージ編集']
+  };
+
+  var SEL_TOP_UNDO = '.header-tools > button[aria-label="撤销"], .header-tools > button[aria-label="Undo"], .header-tools > button[aria-label="元に戻す"]';
+  var SEL_TOP_REDO = '.header-tools > button[aria-label="重做"], .header-tools > button[aria-label="Redo"], .header-tools > button[aria-label="やり直す"]';
+  var SEL_TOP_SETTINGS = '.header-tools > button[aria-label="设置"], .header-tools > button[aria-label="Settings"], .header-tools > button[aria-label="設定"]';
+  var SEL_TOP_HELP = '.header-tools button[aria-label="帮助与关于"], .header-tools button[aria-label="Help & About"], .header-tools button[aria-label="ヘルプと情報"]';
 
   var NAV_ART_KEYS = {
     home: 'home',
@@ -126,8 +325,9 @@
   function refreshArtworkCache() {
     var root = document.documentElement;
     var btns = document.querySelectorAll('.actbar-nav .act-btn, .work-header .workspace-tabs button');
-    var hasUndo = Boolean(document.querySelector('.header-tools > button[aria-label="撤销"] .nav-art'));
-    var sig = (root.getAttribute('data-style') || '') + '|' + (root.getAttribute('data-theme') || '') + '|' + btns.length + '|' + (hasUndo ? '1' : '0');
+    var undoBtn = document.querySelector(SEL_TOP_UNDO);
+    var hasUndo = Boolean(undoBtn && undoBtn.querySelector('.nav-art'));
+    var sig = (root.getAttribute('data-style') || '') + '|' + (root.getAttribute('data-theme') || '') + '|' + getUiLocale() + '|' + btns.length + '|' + (hasUndo ? '1' : '0');
     if (sig === lastArtworkCacheSig && artworkNodeCache.main) return;
     lastArtworkCacheSig = sig;
     btns.forEach(function (btn) {
@@ -136,13 +336,16 @@
       var art = btn.querySelector('.nav-art');
       if (art) artworkNodeCache[navId] = cloneCleanNavArt(art);
     });
-    var setArt = document.querySelector('.header-tools > button[aria-label="设置"] .nav-art');
+    var setBtn = document.querySelector(SEL_TOP_SETTINGS);
+    var setArt = setBtn && setBtn.querySelector('.nav-art');
     if (setArt) artworkNodeCache.settings = cloneCleanNavArt(setArt);
-    var helpArt = document.querySelector('.header-tools button[aria-label="帮助与关于"] .nav-art');
+    var helpBtn = document.querySelector(SEL_TOP_HELP);
+    var helpArt = helpBtn && helpBtn.querySelector('.nav-art');
     if (helpArt) artworkNodeCache.about = cloneCleanNavArt(helpArt);
-    var undoArt = document.querySelector('.header-tools > button[aria-label="撤销"] .nav-art');
+    var undoArt = undoBtn && undoBtn.querySelector('.nav-art');
     if (undoArt) artworkNodeCache['history-undo'] = cloneCleanNavArt(undoArt);
-    var redoArt = document.querySelector('.header-tools > button[aria-label="重做"] .nav-art');
+    var redoBtn = document.querySelector(SEL_TOP_REDO);
+    var redoArt = redoBtn && redoBtn.querySelector('.nav-art');
     if (redoArt) artworkNodeCache['history-redo'] = cloneCleanNavArt(redoArt);
   }
 
@@ -356,13 +559,13 @@
 
   function buildOrientationSegmentedHtml(activeMode) {
     var modes = [
-      { id: 'auto', label: '自动' },
-      { id: 'portrait', label: '竖屏' },
-      { id: 'landscape', label: '横屏' }
+      { id: 'auto', key: 'orient.auto' },
+      { id: 'portrait', key: 'orient.portrait' },
+      { id: 'landscape', key: 'orient.landscape' }
     ];
     return modes.map(function (m) {
       var cls = activeMode === m.id ? ' class="active"' : '';
-      return '<button type="button" data-vf-orient="' + m.id + '"' + cls + '>' + m.label + '</button>';
+      return '<button type="button" data-vf-orient="' + m.id + '" data-vf-i18n="' + m.key + '"' + cls + '>' + tr(m.key) + '</button>';
     }).join('');
   }
 
@@ -370,16 +573,19 @@
     var mode = (currentProfile && currentProfile.defaultOrientation) || 'auto';
     document.querySelectorAll('[data-vf-orient]').forEach(function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-vf-orient') === mode);
+      var key = btn.getAttribute('data-vf-i18n');
+      if (key) setTextIfChanged(btn, tr(key));
     });
     var activeTemp = Boolean(currentProfile && currentProfile.tempOrientation === 'landscape');
     document.querySelectorAll('.vf-temp-ls-btn').forEach(function (btn) {
-      var enterLbl = btn.getAttribute('data-vf-enter-label') || '横屏';
-      setTextIfChanged(btn, activeTemp ? '退出横屏' : enterLbl);
+      var enterKey = btn.getAttribute('data-vf-enter-key');
+      var enterLbl = enterKey ? tr(enterKey) : (btn.getAttribute('data-vf-enter-label') || tr('orient.enterLs'));
+      setTextIfChanged(btn, activeTemp ? tr('orient.exitLs') : enterLbl);
     });
     var summaryEl = document.getElementById('vf-orient-summary');
     if (summaryEl && currentProfile) {
-      var formLabel = currentProfile.formFactor === 'tablet' ? '平板' : '手机';
-      var tierMap = { compact: '紧凑屏', standard: '标准屏', large: '大屏' };
+      var formLabel = currentProfile.formFactor === 'tablet' ? tr('orient.tablet') : tr('orient.phone');
+      var tierMap = { compact: tr('tier.compact'), standard: tr('tier.standard'), large: tr('tier.large') };
       setTextIfChanged(
         summaryEl,
         formLabel + ' · ' + currentProfile.windowWidthDp + '×' + currentProfile.windowHeightDp + ' dp · ' + (tierMap[currentProfile.sizeTier] || '')
@@ -396,17 +602,17 @@
 
     if (document.getElementById('vf-mobile-nav')) return;
 
-    var nav = el('nav', { id: 'vf-mobile-nav', className: 'vf-phone-only', 'aria-label': '手机主导航' });
+    var nav = el('nav', { id: 'vf-mobile-nav', className: 'vf-phone-only', 'aria-label': tr('nav.aria'), 'data-vf-i18n-aria': 'nav.aria' });
     var primaryTabs = [
-      { key: 'main', label: '合成' },
-      { key: 'ipa', label: '音标' },
-      { key: 'dialect', label: '词典' },
-      { key: 'arranger', label: '编曲' },
-      { key: 'more', label: '更多' }
+      { key: 'main', i18n: 'nav.main' },
+      { key: 'ipa', i18n: 'nav.ipa' },
+      { key: 'dialect', i18n: 'nav.dialect' },
+      { key: 'arranger', i18n: 'nav.arranger' },
+      { key: 'more', i18n: 'nav.more' }
     ];
 
     primaryTabs.forEach(function (item) {
-      var btn = el('button', { type: 'button', className: 'vf-nav-item', 'data-vf-nav': item.key }, '<span class="vf-nav-art-slot" aria-hidden="true"></span><span class="vf-nav-label">' + item.label + '</span>');
+      var btn = el('button', { type: 'button', className: 'vf-nav-item', 'data-vf-nav': item.key }, '<span class="vf-nav-art-slot" aria-hidden="true"></span><span class="vf-nav-label" data-vf-i18n="' + item.i18n + '">' + tr(item.i18n) + '</span>');
       btn.addEventListener('click', function () {
         closeActiveDrawers();
         if (item.key === 'more') {
@@ -423,27 +629,27 @@
     var backdrop = el('div', { id: 'vf-mobile-more-backdrop', className: 'vf-phone-only' });
     backdrop.addEventListener('click', function () { setMoreSheetOpen(false); });
 
-    var sheet = el('section', { id: 'vf-mobile-more-sheet', className: 'vf-phone-only', role: 'dialog', 'aria-label': '更多工作台与方向设置' });
+    var sheet = el('section', { id: 'vf-mobile-more-sheet', className: 'vf-phone-only', role: 'dialog', 'aria-label': tr('more.aria'), 'data-vf-i18n-aria': 'more.aria' });
     var artSlot = '<span class="vf-nav-art-slot" aria-hidden="true"></span>';
     sheet.innerHTML = ''
-      + '<div class="vf-more-head"><span>全部工作台与系统工具</span><button type="button" class="vf-subtab-btn" id="vf-more-close">收起</button></div>'
+      + '<div class="vf-more-head"><span data-vf-i18n="more.head">' + tr('more.head') + '</span><button type="button" class="vf-subtab-btn" id="vf-more-close" data-vf-i18n="more.close">' + tr('more.close') + '</button></div>'
       + '<div class="vf-more-grid">'
-      + '  <button type="button" class="vf-more-btn" data-vf-route="home">' + artSlot + '<span>首页</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-route="explore">' + artSlot + '<span>发音探索</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-route="m27">' + artSlot + '<span>声道动态重建</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-route="mixer">' + artSlot + '<span>发声调音台</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-route="continuum">' + artSlot + '<span>声道连续统</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-route="stage">' + artSlot + '<span>多轨剪辑</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-action="settings">' + artSlot + '<span>应用设置</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-action="packs">' + artSlot + '<span>离线模型包</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-action="update">' + artSlot + '<span>检查更新</span></button>'
-      + '  <button type="button" class="vf-more-btn" data-vf-action="about">' + artSlot + '<span>使用说明与关于</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-route="home">' + artSlot + '<span data-vf-i18n="more.home">' + tr('more.home') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-route="explore">' + artSlot + '<span data-vf-i18n="more.explore">' + tr('more.explore') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-route="m27">' + artSlot + '<span data-vf-i18n="more.m27">' + tr('more.m27') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-route="mixer">' + artSlot + '<span data-vf-i18n="more.mixer">' + tr('more.mixer') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-route="continuum">' + artSlot + '<span data-vf-i18n="more.continuum">' + tr('more.continuum') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-route="stage">' + artSlot + '<span data-vf-i18n="more.stage">' + tr('more.stage') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-action="settings">' + artSlot + '<span data-vf-i18n="more.settings">' + tr('more.settings') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-action="packs">' + artSlot + '<span data-vf-i18n="more.packs">' + tr('more.packs') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-action="update">' + artSlot + '<span data-vf-i18n="more.update">' + tr('more.update') + '</span></button>'
+      + '  <button type="button" class="vf-more-btn" data-vf-action="about">' + artSlot + '<span data-vf-i18n="more.about">' + tr('more.about') + '</span></button>'
       + '</div>'
       + '<div class="vf-orient-row">'
-      + '  <span style="font-size:12px;font-weight:600;">屏幕方向</span>'
+      + '  <span style="font-size:12px;font-weight:600;" data-vf-i18n="more.orientLabel">' + tr('more.orientLabel') + '</span>'
       + '  <div class="vf-orient-seg">' + buildOrientationSegmentedHtml((currentProfile && currentProfile.defaultOrientation) || 'auto') + '</div>'
       + '</div>'
-      + '<div class="vf-more-desktop-note">提示：完整键盘快捷键与离线语音识别转写可在桌面 EXE 版使用；剪辑台与发音卡 MP4 导出已在安卓端原生支持。</div>';
+      + '<div class="vf-more-desktop-note" data-vf-i18n="more.desktopNote">' + tr('more.desktopNote') + '</div>';
 
     sheet.querySelector('#vf-more-close').addEventListener('click', function () { setMoreSheetOpen(false); });
     sheet.querySelectorAll('[data-vf-route]').forEach(function (b) {
@@ -464,10 +670,10 @@
         } else if (act === 'update' && window.VoxFiguraAndroid && window.VoxFiguraAndroid.openAppUpdater) {
           window.VoxFiguraAndroid.openAppUpdater();
         } else if (act === 'settings') {
-          var setBtn = document.querySelector('button[aria-label="设置"]');
+          var setBtn = document.querySelector(SEL_TOP_SETTINGS);
           if (setBtn && !setBtn.classList.contains('active')) setBtn.click();
         } else if (act === 'about') {
-          var helpBtn = document.querySelector('button[aria-label="帮助与关于"]');
+          var helpBtn = document.querySelector(SEL_TOP_HELP);
           if (helpBtn) helpBtn.click();
         }
       });
@@ -490,8 +696,8 @@
   }
 
   function findVisibleLocalHistoryButtons() {
-    var UNDO_PREFIX_RE = /^(?:撤销|undo\b)/i;
-    var REDO_PREFIX_RE = /^(?:重做|redo\b)/i;
+    var UNDO_PREFIX_RE = /^(?:撤销|undo\b|元に戻す)/i;
+    var REDO_PREFIX_RE = /^(?:重做|redo\b|やり直す)/i;
     var MODAL_SEL = '.export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, dialog[open]';
     function matchesPrefix(btn, re) {
       var aria = (btn.getAttribute('aria-label') || '').trim();
@@ -533,9 +739,7 @@
       window.setTimeout(scheduleSync, 40);
       return;
     }
-    var nativeSel = isRedo
-      ? '.work-header .header-tools > button[aria-label="重做"]'
-      : '.work-header .header-tools > button[aria-label="撤销"]';
+    var nativeSel = isRedo ? SEL_TOP_REDO : SEL_TOP_UNDO;
     var nativeBtn = document.querySelector(nativeSel);
     if (nativeBtn && !nativeBtn.disabled) {
       nativeBtn.click();
@@ -562,20 +766,24 @@
 
     var box = document.getElementById('vf-top-local-history');
     if (!box) {
-      box = el('div', { id: 'vf-top-local-history', role: 'group', 'aria-label': '局部历史操作' });
+      box = el('div', { id: 'vf-top-local-history', role: 'group', 'aria-label': tr('history.groupAria'), 'data-vf-i18n-aria': 'history.groupAria' });
       var undoProxy = el('button', {
         type: 'button',
         className: 'hdr-icon-btn',
         'data-vf-history': 'undo',
-        'aria-label': '撤销',
-        title: '撤销'
+        'aria-label': tr('common.undo'),
+        title: tr('common.undo'),
+        'data-vf-i18n-aria': 'common.undo',
+        'data-vf-i18n-title': 'common.undo'
       });
       var redoProxy = el('button', {
         type: 'button',
         className: 'hdr-icon-btn',
         'data-vf-history': 'redo',
-        'aria-label': '重做',
-        title: '重做'
+        'aria-label': tr('common.redo'),
+        title: tr('common.redo'),
+        'data-vf-i18n-aria': 'common.redo',
+        'data-vf-i18n-title': 'common.redo'
       });
       undoProxy.addEventListener('click', function () { triggerHistoryAction('undo'); });
       redoProxy.addEventListener('click', function () { triggerHistoryAction('redo'); });
@@ -607,7 +815,7 @@
     if (!panel || panel.querySelector('.vf-drawer-close-btn')) return;
     var scopeCls = bothOrientations ? 'vf-phone-only' : 'vf-landscape-only';
     var pHead = panel.querySelector(':scope > .p-head');
-    var closeBtn = el('button', { type: 'button', className: 'vf-drawer-close-btn vf-subtab-btn ' + scopeCls }, '关闭');
+    var closeBtn = el('button', { type: 'button', className: 'vf-drawer-close-btn vf-subtab-btn ' + scopeCls, 'data-vf-i18n': 'common.close' }, tr('common.close'));
     closeBtn.addEventListener('click', function () {
       targetRoot.setAttribute('data-vf-drawer', '');
       targetRoot.querySelectorAll('.vf-subtab-bar .vf-landscape-only:not([data-vf-tab-id]).active').forEach(function (btn) {
@@ -634,7 +842,7 @@
 
   function hasOpenTimelineDismissiblePopover() {
     return Boolean(document.querySelector(
-      '.rt-phone-popover, .rt-phone-ctx, .rt-reading-menu, #vcSelectMenu, .rm-dict-popover, .rm-syntax-popover, .send-audio-popover, .look-menu, .help-menu, .equalize-popover, .phoneme-batch-popover'
+      '.rt-phone-popover, .rt-phone-ctx, .rt-reading-menu, #vcSelectMenu, .rm-dict-popover, .rm-syntax-popover, .send-audio-popover, .look-menu, .lang-menu, .help-menu, .equalize-popover, .phoneme-batch-popover'
     ));
   }
 
@@ -760,9 +968,9 @@
       tray = el('div', { className: 'vf-rt-pill-tray vf-phone-only' });
       tray.innerHTML = ''
         + '<div class="vf-rt-tray-group" data-vf-tray="f0"><span class="vf-rt-tray-lbl">F0</span><div class="vf-rt-tray-host"></div></div>'
-        + '<div class="vf-rt-tray-group" data-vf-tray="phon"><span class="vf-rt-tray-lbl">发声</span><div class="vf-rt-tray-host"></div></div>'
-        + '<div class="vf-rt-tray-group" data-vf-tray="ps"><span class="vf-rt-tray-lbl">下压</span><div class="vf-rt-tray-host"></div></div>'
-        + '<button type="button" class="vf-rt-tray-close" aria-label="收起轨道工具">收起</button>';
+        + '<div class="vf-rt-tray-group" data-vf-tray="phon"><span class="vf-rt-tray-lbl" data-vf-i18n="rt.trayPhon">' + tr('rt.trayPhon') + '</span><div class="vf-rt-tray-host"></div></div>'
+        + '<div class="vf-rt-tray-group" data-vf-tray="ps"><span class="vf-rt-tray-lbl" data-vf-i18n="rt.trayPs">' + tr('rt.trayPs') + '</span><div class="vf-rt-tray-host"></div></div>'
+        + '<button type="button" class="vf-rt-tray-close" aria-label="' + tr('rt.trayCloseAria') + '" data-vf-i18n-aria="rt.trayCloseAria" data-vf-i18n="common.collapse">' + tr('common.collapse') + '</button>';
       tray.querySelector('.vf-rt-tray-close').addEventListener('click', function () {
         rtShell.setAttribute('data-vf-rt-tray', '');
         syncGearActive();
@@ -777,8 +985,8 @@
       armAnchor.innerHTML = ''
         + '<div class="vf-rt-arm-chip" role="status" aria-live="polite">'
         + '  <span class="vf-rt-arm-dot" aria-hidden="true"></span>'
-        + '  <span class="vf-rt-arm-label">已激活 · 框选区间</span>'
-        + '  <button type="button" class="vf-rt-arm-done">完成</button>'
+        + '  <span class="vf-rt-arm-label">' + tr('rt.armRange') + '</span>'
+        + '  <button type="button" class="vf-rt-arm-done" data-vf-i18n="common.done">' + tr('common.done') + '</button>'
         + '</div>';
       armAnchor.querySelector('.vf-rt-arm-done').addEventListener('click', function (e) {
         e.preventDefault();
@@ -827,8 +1035,10 @@
           type: 'button',
           className: 'vf-rt-gear-btn vf-phone-only',
           'data-vf-tray-target': item.key,
-          title: '展开或收起该轨道控制胶囊'
-        }, '调▾');
+          'data-vf-i18n': 'rt.gearLbl',
+          'data-vf-i18n-title': 'rt.gearTitle',
+          title: tr('rt.gearTitle')
+        }, tr('rt.gearLbl'));
         gBtn.addEventListener('click', function (e) {
           e.stopPropagation();
           var cur = rtShell.getAttribute('data-vf-rt-tray') || '';
@@ -882,11 +1092,11 @@
     var trk = rtShell.getAttribute('data-vf-rt-armed-track') || 'ruler';
     var f0Drawing = Boolean(rtShell.querySelector('.rt-lane-f0.is-drawing'));
     var psDrawing = Boolean(rtShell.querySelector('.rt-lane-ps.is-drawing'));
-    var text = '已激活 · 框选区间';
-    if (trk === 'f0') text = f0Drawing ? '已激活 · 手绘基频' : '已激活 · 基频靶点/选区';
-    else if (trk === 'tg') text = '已激活 · 音节/音素边界';
-    else if (trk === 'phon') text = '已激活 · 发声态锚点';
-    else if (trk === 'ps') text = psDrawing ? '已激活 · 手绘下压' : '已激活 · 声门下压';
+    var text = tr('rt.armRange');
+    if (trk === 'f0') text = f0Drawing ? tr('rt.armF0Draw') : tr('rt.armF0');
+    else if (trk === 'tg') text = tr('rt.armTg');
+    else if (trk === 'phon') text = tr('rt.armPhon');
+    else if (trk === 'ps') text = psDrawing ? tr('rt.armPsDraw') : tr('rt.armPs');
     if (lbl.textContent !== text) lbl.textContent = text;
   }
 
@@ -1093,19 +1303,25 @@
         rmShell.setAttribute('data-vf-rm-more', 'closed');
       }
       var globalRight = rmShell.querySelector('.rm-global-bar > .subbar-group:last-of-type');
-      if (globalRight && !globalRight.querySelector('.vf-rm-more-btn')) {
-        var rmMoreBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-rm-more-btn vf-phone-only' }, '更多 ▾');
-        rmMoreBtn.addEventListener('click', function () {
-          var open = rmShell.getAttribute('data-vf-rm-more') === 'open';
-          rmShell.setAttribute('data-vf-rm-more', open ? 'closed' : 'open');
-          rmMoreBtn.textContent = open ? '更多 ▾' : '收起 ▴';
-          rmMoreBtn.classList.toggle('active', !open);
-          window.requestAnimationFrame(function () {
-            window.dispatchEvent(new Event('resize'));
-            scheduleTimelineAutofill(document.querySelector('.rt-shell'), false);
+      if (globalRight) {
+        var rmMoreBtn = globalRight.querySelector('.vf-rm-more-btn');
+        if (!rmMoreBtn) {
+          rmMoreBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-rm-more-btn vf-phone-only' }, tr('rm.moreClosed'));
+          rmMoreBtn.addEventListener('click', function () {
+            var open = rmShell.getAttribute('data-vf-rm-more') === 'open';
+            rmShell.setAttribute('data-vf-rm-more', open ? 'closed' : 'open');
+            setTextIfChanged(rmMoreBtn, open ? tr('rm.moreClosed') : tr('rm.moreOpen'));
+            rmMoreBtn.classList.toggle('active', !open);
+            window.requestAnimationFrame(function () {
+              window.dispatchEvent(new Event('resize'));
+              scheduleTimelineAutofill(document.querySelector('.rt-shell'), false);
+            });
           });
-        });
-        globalRight.appendChild(rmMoreBtn);
+          globalRight.appendChild(rmMoreBtn);
+        } else {
+          var isRmOpen = rmShell.getAttribute('data-vf-rm-more') === 'open';
+          setTextIfChanged(rmMoreBtn, isRmOpen ? tr('rm.moreOpen') : tr('rm.moreClosed'));
+        }
       }
     }
 
@@ -1115,21 +1331,22 @@
       var upper = rmBody.querySelector('.rm-upper-row');
       if (upper && !rmBody.querySelector('.vf-rm-subtabs')) {
         var bar = createSubtabBar('vf-rm-subtabs', rmBody, 'data-vf-subtab', [
-          { id: 'tract', label: '声道剖面' },
-          { id: 'trio', label: '声学分析' },
-          { id: 'ipa', label: '音素替换' }
+          { id: 'tract', i18n: 'rm.tabTract' },
+          { id: 'trio', i18n: 'rm.tabTrio' },
+          { id: 'ipa', i18n: 'rm.tabIpa' }
         ]);
-        var balSeg = el('div', { className: 'vf-rm-balance-seg vf-portrait-only', role: 'group', 'aria-label': '上下分屏比例' });
+        var balSeg = el('div', { className: 'vf-rm-balance-seg vf-portrait-only', role: 'group', 'aria-label': tr('rm.balAria'), 'data-vf-i18n-aria': 'rm.balAria' });
         [
-          { id: 'tract', label: '大声道' },
-          { id: 'balanced', label: '均衡' },
-          { id: 'timeline', label: '大时间轴' }
+          { id: 'tract', i18n: 'rm.balTract' },
+          { id: 'balanced', i18n: 'rm.balBalanced' },
+          { id: 'timeline', i18n: 'rm.balTimeline' }
         ].forEach(function (mode) {
           var b = el('button', {
             type: 'button',
             className: 'vf-rm-bal-btn' + (rmBody.getAttribute('data-vf-rm-balance') === mode.id ? ' active' : ''),
-            'data-vf-bal': mode.id
-          }, mode.label);
+            'data-vf-bal': mode.id,
+            'data-vf-i18n': mode.i18n
+          }, tr(mode.i18n));
           b.addEventListener('click', function () {
             rmBody.setAttribute('data-vf-rm-balance', mode.id);
             balSeg.querySelectorAll('.vf-rm-bal-btn').forEach(function (item) {
@@ -1152,19 +1369,25 @@
         rmDock.setAttribute('data-vf-g2p-more', 'closed');
       }
       var g2pBar = rmDock.querySelector('.rm-timeline-g2p-bar');
-      if (g2pBar && !g2pBar.querySelector('.vf-g2p-more-btn')) {
-        var g2pMoreBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-g2p-more-btn vf-phone-only' }, '展开 ▾');
-        g2pMoreBtn.addEventListener('click', function () {
-          var open = rmDock.getAttribute('data-vf-g2p-more') === 'open';
-          rmDock.setAttribute('data-vf-g2p-more', open ? 'closed' : 'open');
-          g2pMoreBtn.textContent = open ? '展开 ▾' : '收起 ▴';
-          g2pMoreBtn.classList.toggle('active', !open);
-          window.requestAnimationFrame(function () {
-            window.dispatchEvent(new Event('resize'));
-            scheduleTimelineAutofill(document.querySelector('.rt-shell'), false);
+      if (g2pBar) {
+        var g2pMoreBtn = g2pBar.querySelector('.vf-g2p-more-btn');
+        if (!g2pMoreBtn) {
+          g2pMoreBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-g2p-more-btn vf-phone-only' }, tr('rm.g2pClosed'));
+          g2pMoreBtn.addEventListener('click', function () {
+            var open = rmDock.getAttribute('data-vf-g2p-more') === 'open';
+            rmDock.setAttribute('data-vf-g2p-more', open ? 'closed' : 'open');
+            setTextIfChanged(g2pMoreBtn, open ? tr('rm.g2pClosed') : tr('rm.g2pOpen'));
+            g2pMoreBtn.classList.toggle('active', !open);
+            window.requestAnimationFrame(function () {
+              window.dispatchEvent(new Event('resize'));
+              scheduleTimelineAutofill(document.querySelector('.rt-shell'), false);
+            });
           });
-        });
-        g2pBar.appendChild(g2pMoreBtn);
+          g2pBar.appendChild(g2pMoreBtn);
+        } else {
+          var isG2pOpen = rmDock.getAttribute('data-vf-g2p-more') === 'open';
+          setTextIfChanged(g2pMoreBtn, isG2pOpen ? tr('rm.g2pOpen') : tr('rm.g2pClosed'));
+        }
       }
     }
 
@@ -1215,16 +1438,19 @@
     if (ipaTopbar) {
       var toolsBtn = ipaTopbar.querySelector('.vf-ipa-tools-toggle');
       if (!toolsBtn) {
-        toolsBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-ipa-tools-toggle vf-portrait-only' }, '筛选 ▾');
+        toolsBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-ipa-tools-toggle vf-portrait-only' }, tr('ipa.filterClosed'));
         toolsBtn.addEventListener('click', function () {
           var open = ipaShell.getAttribute('data-vf-ipa-tools') === 'open';
           ipaShell.setAttribute('data-vf-ipa-tools', open ? 'closed' : 'open');
-          toolsBtn.textContent = open ? '筛选 ▾' : '收起 ▴';
+          setTextIfChanged(toolsBtn, open ? tr('ipa.filterClosed') : tr('ipa.filterOpen'));
           toolsBtn.classList.toggle('active', !open);
           window.requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
         });
         var tbLeft = ipaTopbar.querySelector('.ipa-tb-left') || ipaTopbar;
         tbLeft.appendChild(toolsBtn);
+      } else {
+        var ipaToolsIsOpen = ipaShell.getAttribute('data-vf-ipa-tools') === 'open';
+        setTextIfChanged(toolsBtn, ipaToolsIsOpen ? tr('ipa.filterOpen') : tr('ipa.filterClosed'));
       }
     }
 
@@ -1249,17 +1475,17 @@
       if (dockBar) {
         var symBtn = dockBar.querySelector('.vf-ipa-dock-sym');
         if (symBtn) {
-          setTextIfChanged(symBtn, sym ? ('[' + sym + '] ' + (zh || '查看构音')) : '点击音标播放或查看详情');
+          setTextIfChanged(symBtn, sym ? ('[' + sym + '] ' + (zh || tr('ipa.viewArt'))) : tr('ipa.tapHint'));
         }
         var dBtn = dockBar.querySelector('[data-vf-ipa-act="detail"]');
         var wBtn = dockBar.querySelector('[data-vf-ipa-act="wave"]');
         if (dBtn) {
           dBtn.classList.toggle('active', state === 'detail');
-          setTextIfChanged(dBtn, state === 'detail' ? '详情 ▾' : '声道·详情 ▴');
+          setTextIfChanged(dBtn, state === 'detail' ? tr('ipa.detailOpen') : tr('ipa.detailClosed'));
         }
         if (wBtn) {
           wBtn.classList.toggle('active', state === 'wave');
-          setTextIfChanged(wBtn, state === 'wave' ? '波形 ▾' : '波形·下载 ▴');
+          setTextIfChanged(wBtn, state === 'wave' ? tr('ipa.waveOpen') : tr('ipa.waveClosed'));
         }
       }
 
@@ -1267,7 +1493,7 @@
       if (sheetHdr) {
         var titleEl = sheetHdr.querySelector('.vf-ipa-sheet-title');
         if (titleEl) {
-          setTextIfChanged(titleEl, sym ? ('[' + sym + '] ' + (zh || '构音细节与 2D 声道')) : '构音细节与 2D 声道');
+          setTextIfChanged(titleEl, sym ? ('[' + sym + '] ' + (zh || tr('ipa.sheetTitle'))) : tr('ipa.sheetTitle'));
         }
       }
     }
@@ -1280,7 +1506,7 @@
           hdr = el(
             'div',
             { className: 'vf-ipa-sheet-hdr vf-subtab-bar vf-portrait-only' },
-            '<span class="vf-ipa-sheet-title">构音细节与 2D 声道</span><button type="button" class="vf-subtab-btn vf-ipa-sheet-close">收起 ▾</button>'
+            '<span class="vf-ipa-sheet-title">' + tr('ipa.sheetTitle') + '</span><button type="button" class="vf-subtab-btn vf-ipa-sheet-close" data-vf-i18n="ipa.sheetClose">' + tr('ipa.sheetClose') + '</button>'
           );
           hdr.querySelector('.vf-ipa-sheet-close').addEventListener('click', function () {
             setIpaBottomState('closed');
@@ -1293,10 +1519,10 @@
       if (!ipaGrid.querySelector('.vf-ipa-dockbar')) {
         var dock = el('div', { className: 'vf-ipa-dockbar vf-portrait-only' });
         dock.innerHTML = ''
-          + '<button type="button" class="vf-ipa-dock-sym" title="查看当前音标详情"></button>'
+          + '<button type="button" class="vf-ipa-dock-sym" title="' + tr('ipa.dockSymTitle') + '" data-vf-i18n-title="ipa.dockSymTitle"></button>'
           + '<div class="vf-ipa-dock-actions">'
-          + '  <button type="button" class="vf-subtab-btn" data-vf-ipa-act="detail">声道·详情 ▴</button>'
-          + '  <button type="button" class="vf-subtab-btn" data-vf-ipa-act="wave">波形·下载 ▴</button>'
+          + '  <button type="button" class="vf-subtab-btn" data-vf-ipa-act="detail">' + tr('ipa.detailClosed') + '</button>'
+          + '  <button type="button" class="vf-subtab-btn" data-vf-ipa-act="wave">' + tr('ipa.waveClosed') + '</button>'
           + '</div>';
         dock.querySelector('.vf-ipa-dock-sym').addEventListener('click', function () {
           setIpaBottomState('detail');
@@ -1315,9 +1541,9 @@
 
   function classifyTechChartKind(titleText) {
     var t = String(titleText || '');
-    if (/雷达|USC-TIMIT/i.test(t)) return { kind: 'radar' };
-    if (/图\s*6|闭环.*对照|Vocoder|图\s*5|各语种|7\s*语种/i.test(t)) return { kind: 'wide-dense' };
-    if (/图\s*1|图\s*2|语料|实录|预算|参数量/i.test(t)) return { kind: 'wide' };
+    if (/雷达|radar|レーダー|USC-TIMIT/i.test(t)) return { kind: 'radar' };
+    if (/图\s*6|図\s*6|Fig\.?\s*6|闭环.*对照|Closed-Loop|Vocoder|图\s*5|図\s*5|Fig\.?\s*5|各语种|7\s*语种|7\s*Lang|言語/i.test(t)) return { kind: 'wide-dense' };
+    if (/图\s*1|图\s*2|図\s*1|図\s*2|Fig\.?\s*1|Fig\.?\s*2|语料|实录|预算|参数量|Corpus|Budget|Parameter|コーパス|パラメーター/i.test(t)) return { kind: 'wide' };
     return { kind: 'standard' };
   }
 
@@ -1405,12 +1631,12 @@
       if (!pdShell.querySelector('.vf-pd-subtabs')) {
         if (!pdShell.getAttribute('data-vf-subtab')) pdShell.setAttribute('data-vf-subtab', 'list');
         var pdBar = createSubtabBar('vf-pd-subtabs', pdShell, 'data-vf-subtab', [
-          { id: 'library', label: '词典库', portraitOnly: true },
-          { id: 'list', label: '词条·音典', portraitOnly: true },
-          { id: 'editor', label: '详情·编辑' },
-          { id: 'tools', label: '工具·引用' }
+          { id: 'library', i18n: 'pd.tabLib', portraitOnly: true },
+          { id: 'list', i18n: 'pd.tabList', portraitOnly: true },
+          { id: 'editor', i18n: 'pd.tabEditor' },
+          { id: 'tools', i18n: 'pd.tabTools' }
         ]);
-        var libBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only' }, '词典抽屉');
+        var libBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only', 'data-vf-i18n': 'pd.drawerBtn' }, tr('pd.drawerBtn'));
         libBtn.addEventListener('click', function () {
           var open = pdShell.getAttribute('data-vf-drawer') === 'library';
           pdShell.setAttribute('data-vf-drawer', open ? '' : 'library');
@@ -1425,8 +1651,10 @@
       var hasDialectStudio = Boolean(pdShell.querySelector('.dia-tools, .pd-editor-tabs'));
       var pdEditorTabBtn = pdShell.querySelector('.vf-pd-subtabs [data-vf-tab-id="editor"]');
       var pdToolsTabBtn = pdShell.querySelector('.vf-pd-subtabs [data-vf-tab-id="tools"]');
-      setTextIfChanged(pdEditorTabBtn, hasDialectStudio ? '编辑·变调' : '详情·编辑');
-      setTextIfChanged(pdToolsTabBtn, hasDialectStudio ? '调型·工具' : '工具·引用');
+      if (pdEditorTabBtn) pdEditorTabBtn.setAttribute('data-vf-i18n', hasDialectStudio ? 'pd.tabEditorDia' : 'pd.tabEditor');
+      if (pdToolsTabBtn) pdToolsTabBtn.setAttribute('data-vf-i18n', hasDialectStudio ? 'pd.tabToolsDia' : 'pd.tabTools');
+      setTextIfChanged(pdEditorTabBtn, tr(hasDialectStudio ? 'pd.tabEditorDia' : 'pd.tabEditor'));
+      setTextIfChanged(pdToolsTabBtn, tr(hasDialectStudio ? 'pd.tabToolsDia' : 'pd.tabTools'));
 
       // One-time initial collapse of verbose timing details on Phone so DialectStudioView surfaces above the fold
       if (document.documentElement.classList.contains('vf-android-phone')) {
@@ -1480,9 +1708,9 @@
             return;
           }
 
-          // Clicking "打开已固定词典" in .pd-editor switches back to .pd-list on Portrait
+          // Clicking "打开已固定词典" / "Open Pinned Dictionary" / "ピン留め辞書を開く" switches back to .pd-list on Portrait
           var readingActBtn = t.closest('.pd-editor .pd-reading-actions button');
-          if (isPortrait && readingActBtn && (readingActBtn.textContent || '').indexOf('打开已固定词典') !== -1) {
+          if (isPortrait && readingActBtn && /打开已固定词典|Open Pinned Dictionary|ピン留め辞書を開く/i.test(readingActBtn.textContent || '')) {
             setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
             return;
           }
@@ -1491,11 +1719,11 @@
           var toolActBtn = t.closest('.pd-tools .pd-tool-actions button');
           if (toolActBtn) {
             var actTxt = (toolActBtn.textContent || '').trim();
-            if (isPortrait && actTxt.indexOf('使用音典原表升级') !== -1) {
+            if (isPortrait && /使用音典原表升级|Upgrade from MCPDict|漢字音典原表で拡張/i.test(actTxt)) {
               setSubtab(pdShell, 'data-vf-subtab', 'list', '.vf-pd-subtabs');
               return;
             }
-            if (actTxt.indexOf('重命名') !== -1 || actTxt.indexOf('删除词典') !== -1) {
+            if (/重命名|删除词典|Rename|Delete Dictionary|名前変更|名称変更|辞書を削除/i.test(actTxt)) {
               window.requestAnimationFrame(function () {
                 window.requestAnimationFrame(function () {
                   var inlineForm = pdShell.querySelector('.pd-tools-body form.pd-form, .pd-tools-body section.pd-delete-confirm');
@@ -1512,7 +1740,7 @@
           var sandhiBtn = t.closest('.dia-rule-head-acts button:not(.icon-only), .dia-rule-toolbar button');
           if (sandhiBtn) {
             var sTxt = (sandhiBtn.textContent || '').trim();
-            if (sTxt.indexOf('代入沙盒') !== -1 || sTxt.indexOf('运行沙盒校验') !== -1) {
+            if (/代入沙盒|运行沙盒校验|Try in Sandbox|Run Sandbox|サンドボックスへ|サンドボックス実行/i.test(sTxt)) {
               window.requestAnimationFrame(function () {
                 window.requestAnimationFrame(function () {
                   var target = pdShell.querySelector('.dia-sandhi-panel .dia-trace-bar')
@@ -1534,7 +1762,7 @@
           var addRuleBtn = t.closest('.dia-syntax-body .dia-head-ctrls button, .dia-rule-toolbar button');
           if (addRuleBtn) {
             var addTxt = (addRuleBtn.textContent || '').trim();
-            if (addTxt.indexOf('新增规则') !== -1 || addTxt.indexOf('+ ') === 0) {
+            if (/新增规则|Add Rule|規則を追加/i.test(addTxt) || addTxt.indexOf('+ ') === 0) {
               window.requestAnimationFrame(function () {
                 window.requestAnimationFrame(function () {
                   var cards = pdShell.querySelectorAll('.dia-sandhi-panel .dia-rule');
@@ -1552,7 +1780,9 @@
           if (isPortrait && t.closest('.pd-list .pd-mcp-row .pd-row-actions button')) {
             window.requestAnimationFrame(function () {
               window.requestAnimationFrame(function () {
-                var confirmEl = pdShell.querySelector('section.pd-delete-confirm[aria-label="取消固定已修改词典确认"]');
+                var confirmEl = pdShell.querySelector(
+                  'section.pd-delete-confirm[aria-label="取消固定已修改词典确认"], section.pd-delete-confirm[aria-label="Confirm unpinning edited dictionary"], section.pd-delete-confirm[aria-label="編集済み辞書のピン留め解除確認"]'
+                );
                 if (confirmEl) {
                   setSubtab(pdShell, 'data-vf-subtab', confirmEl.closest('.pd-tools') ? 'tools' : 'editor', '.vf-pd-subtabs');
                 }
@@ -1568,8 +1798,8 @@
         var actionsRow = mcpDropzone.querySelector('.pd-actions');
         var hint = el(
           'p',
-          { className: 'vf-mcp-android-hint muted' },
-          'Android 端可直接切到上方「官方仓库按点下载」在线搜索拉取单张方言/古音表，或点上方「选择本地 MCPDict.APK 或 mcpdict.db」从手机文件管理器离线挂载整包。'
+          { className: 'vf-mcp-android-hint muted', 'data-vf-i18n': 'pd.mcpHint' },
+          tr('pd.mcpHint')
         );
         if (actionsRow && actionsRow.nextSibling) {
           mcpDropzone.insertBefore(hint, actionsRow.nextSibling);
@@ -1599,11 +1829,11 @@
       if (!m27Root.querySelector('.vf-m27-subtabs')) {
         if (!m27Root.getAttribute('data-vf-subtab')) m27Root.setAttribute('data-vf-subtab', 'ctrl');
         var m27Bar = createSubtabBar('vf-m27-subtabs', m27Root, 'data-vf-subtab', [
-          { id: 'ctrl', label: '录音与控制', portraitOnly: true },
-          { id: 'center', label: '语谱与轨迹', portraitOnly: true },
-          { id: 'right', label: '声道解剖', portraitOnly: true }
+          { id: 'ctrl', i18n: 'm27.tabCtrl', portraitOnly: true },
+          { id: 'center', i18n: 'm27.tabCenter', portraitOnly: true },
+          { id: 'right', i18n: 'm27.tabRight', portraitOnly: true }
         ]);
-        var m27DrawerBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only' }, '录音控制抽屉');
+        var m27DrawerBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only', 'data-vf-i18n': 'm27.drawerBtn' }, tr('m27.drawerBtn'));
         m27DrawerBtn.addEventListener('click', function () {
           var open = m27Root.getAttribute('data-vf-drawer') === 'ctrl';
           m27Root.setAttribute('data-vf-drawer', open ? '' : 'ctrl');
@@ -1622,15 +1852,16 @@
       var mxBar = mxWs.querySelector('.vf-mx-rail-bar');
       if (!mxBar) {
         mxBar = createSubtabBar('vf-mx-rail-bar vf-portrait-only', mxWs, 'data-vf-mx-view', [
-          { id: 'rail', label: '音源与预设' },
-          { id: 'stage', label: '调制曲线' },
-          { id: 'all', label: '全览' }
+          { id: 'rail', i18n: 'mx.tabRail' },
+          { id: 'stage', i18n: 'mx.tabStage' },
+          { id: 'all', i18n: 'mx.tabAll' }
         ]);
         mxBar.classList.add('vf-portrait-only');
         var presetChip = el('button', {
           type: 'button',
           className: 'vf-mx-active-chip',
-          title: '点击切换目标发声态或查看音源设置'
+          title: tr('mx.chipTitle'),
+          'data-vf-i18n-title': 'mx.chipTitle'
         }, '');
         presetChip.addEventListener('click', function () {
           setSubtab(mxWs, 'data-vf-mx-view', 'rail', '.vf-mx-rail-bar');
@@ -1649,7 +1880,7 @@
         var activePresetEl = mxWs.querySelector('.mx-preset-card.active strong');
         var dualTag = mxWs.querySelector('.mx-curve-head .tree-tag');
         var lbl = activePresetEl ? activePresetEl.textContent.trim()
-          : (dualTag ? dualTag.textContent.trim() : 'VoQS 预设');
+          : (dualTag ? dualTag.textContent.trim() : tr('mx.defaultChip'));
         if (chip.textContent !== lbl) chip.textContent = lbl;
       }
     }
@@ -1659,20 +1890,28 @@
 
     // 7. Continuum sub-tabs (Portrait) + Collapse Config (Landscape)
     var contShell = document.querySelector('.cont-shell');
-    if (contShell && !contShell.querySelector('.vf-cont-subtabs')) {
-      if (!contShell.getAttribute('data-vf-subtab')) contShell.setAttribute('data-vf-subtab', 'grid');
-      var contBar = createSubtabBar('vf-cont-subtabs', contShell, 'data-vf-subtab', [
-        { id: 'left', label: '端点与参数', portraitOnly: true },
-        { id: 'grid', label: '连续统矩阵', portraitOnly: true }
-      ]);
-      var colBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only' }, '收起参数栏');
-      colBtn.addEventListener('click', function () {
-        var c = contShell.getAttribute('data-vf-cont-collapsed') === '1';
-        contShell.setAttribute('data-vf-cont-collapsed', c ? '0' : '1');
-        colBtn.textContent = c ? '收起参数栏' : '展开参数栏';
-      });
-      contBar.appendChild(colBtn);
-      contShell.insertBefore(contBar, contShell.firstChild);
+    if (contShell) {
+      if (!contShell.querySelector('.vf-cont-subtabs')) {
+        if (!contShell.getAttribute('data-vf-subtab')) contShell.setAttribute('data-vf-subtab', 'grid');
+        var contBar = createSubtabBar('vf-cont-subtabs', contShell, 'data-vf-subtab', [
+          { id: 'left', i18n: 'cont.tabLeft', portraitOnly: true },
+          { id: 'grid', i18n: 'cont.tabGrid', portraitOnly: true }
+        ]);
+        var colBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only vf-cont-collapse-btn' }, tr('cont.collapse'));
+        colBtn.addEventListener('click', function () {
+          var c = contShell.getAttribute('data-vf-cont-collapsed') === '1';
+          contShell.setAttribute('data-vf-cont-collapsed', c ? '0' : '1');
+          setTextIfChanged(colBtn, c ? tr('cont.collapse') : tr('cont.expand'));
+        });
+        contBar.appendChild(colBtn);
+        contShell.insertBefore(contBar, contShell.firstChild);
+      } else {
+        var existingColBtn = contShell.querySelector('.vf-cont-collapse-btn');
+        if (existingColBtn) {
+          var isContCol = contShell.getAttribute('data-vf-cont-collapsed') === '1';
+          setTextIfChanged(existingColBtn, isContCol ? tr('cont.expand') : tr('cont.collapse'));
+        }
+      }
     }
 
     // 8. Studio Stage command bar Media/Inspector drawers, Collapsible Monitor & Temp Landscape toggle
@@ -1684,13 +1923,13 @@
       injectDrawerCloseButton(ssShell.querySelector('.ss-right'), ssShell, true);
       if (!ssCmd.querySelector('.vf-ss-controls')) {
         var box = el('span', { className: 'vf-ss-controls vf-phone-only', style: 'display:inline-flex;gap:4px;align-items:center;' });
-        var monBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-portrait-only' }, '收起监看');
-        var mBtn = el('button', { type: 'button', className: 'vf-subtab-btn' }, '素材');
-        var iBtn = el('button', { type: 'button', className: 'vf-subtab-btn' }, '属性');
+        var monBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-portrait-only vf-ss-mon-btn' }, tr('ss.hideMon'));
+        var mBtn = el('button', { type: 'button', className: 'vf-subtab-btn', 'data-vf-i18n': 'ss.media' }, tr('ss.media'));
+        var iBtn = el('button', { type: 'button', className: 'vf-subtab-btn', 'data-vf-i18n': 'ss.inspector' }, tr('ss.inspector'));
         monBtn.addEventListener('click', function () {
           var collapsed = ssShell.getAttribute('data-vf-stage-monitor') === 'collapsed';
           ssShell.setAttribute('data-vf-stage-monitor', collapsed ? 'open' : 'collapsed');
-          monBtn.textContent = collapsed ? '收起监看' : '展开监看';
+          setTextIfChanged(monBtn, collapsed ? tr('ss.hideMon') : tr('ss.showMon'));
           monBtn.classList.toggle('active', !collapsed);
           window.requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
         });
@@ -1707,8 +1946,14 @@
         box.appendChild(monBtn);
         box.appendChild(mBtn);
         box.appendChild(iBtn);
-        appendTempLandscapeButton(box, '横屏剪辑');
+        appendTempLandscapeButton(box, 'orient.enterLsStage');
         ssCmd.insertBefore(box, ssCmd.firstChild);
+      } else {
+        var existingMonBtn = ssCmd.querySelector('.vf-ss-mon-btn');
+        if (existingMonBtn) {
+          var monCol = ssShell.getAttribute('data-vf-stage-monitor') === 'collapsed';
+          setTextIfChanged(existingMonBtn, monCol ? tr('ss.showMon') : tr('ss.hideMon'));
+        }
       }
     }
 
@@ -1744,8 +1989,18 @@
         var lblEl = armedBar.querySelector('.vf-arr-armed-lbl');
         if (lblEl && curNote) {
           var nTxt = (curNote.textContent || '').trim().replace(/\s+/g, ' ');
-          setTextIfChanged(lblEl, nTxt ? ('已选: ' + nTxt.slice(0, 14)) : '已选音符');
+          setTextIfChanged(lblEl, nTxt ? (tr('arr.selectedPrefix') + nTxt.slice(0, 14)) : tr('arr.selectedFallback'));
         }
+      }
+      var lyrBtn = arrWs.querySelector('.vf-arr-lyrics-btn');
+      if (lyrBtn) {
+        var lOpen = arrWs.getAttribute('data-vf-arr-lyrics') === 'open';
+        setTextIfChanged(lyrBtn, lOpen ? tr('arr.lyricsOpen') : tr('arr.lyricsClosed'));
+      }
+      var tlBtn = arrWs.querySelector('.vf-arr-tools-btn');
+      if (tlBtn) {
+        var tOpen = arrWs.getAttribute('data-vf-arr-tools') === 'open';
+        setTextIfChanged(tlBtn, tOpen ? tr('arr.toolsOpen') : tr('arr.toolsClosed'));
       }
     }
 
@@ -1757,14 +2012,14 @@
         var pencilBtn = toolBtns[1];
         if (nextMode === 'browse' || nextMode === 'edit') {
           arrWs.querySelectorAll('.lyric-assist-bar button.primary').forEach(function (b) {
-            if (/逐字画旋律/.test(b.textContent || '') || (nextMode === 'browse' && /拖选音符配词/.test(b.textContent || ''))) {
+            if (/逐字画旋律|Draw Melody|音節ごとに描画/i.test(b.textContent || '') || (nextMode === 'browse' && /拖选音符配词|Box-Select Notes|音符囲み割当/i.test(b.textContent || ''))) {
               b.click();
             }
           });
           if (selectBtn && !selectBtn.classList.contains('active')) selectBtn.click();
         } else if (nextMode === 'draw') {
           var assistDraw = [].slice.call(arrWs.querySelectorAll('.lyric-assist-bar button:not(:disabled)')).find(function (b) {
-            return /逐字画旋律/.test(b.textContent || '');
+            return /逐字画旋律|Draw Melody|音節ごとに描画/i.test(b.textContent || '');
           });
           if (assistDraw) {
             if (!assistDraw.classList.contains('primary')) assistDraw.click();
@@ -1779,27 +2034,27 @@
     if (!arrWs.querySelector('.vf-arr-subtabs')) {
       var arrBar = el('div', { className: 'vf-subtab-bar vf-phone-only vf-arr-subtabs' });
 
-      var lyricsBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-portrait-only' }, '歌词·声部 ▾');
+      var lyricsBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-portrait-only vf-arr-lyrics-btn' }, tr('arr.lyricsClosed'));
       lyricsBtn.addEventListener('click', function () {
         var open = arrWs.getAttribute('data-vf-arr-lyrics') === 'open';
         arrWs.setAttribute('data-vf-arr-lyrics', open ? 'closed' : 'open');
-        lyricsBtn.textContent = open ? '歌词·声部 ▾' : '收起歌词 ▴';
+        setTextIfChanged(lyricsBtn, open ? tr('arr.lyricsClosed') : tr('arr.lyricsOpen'));
         lyricsBtn.classList.toggle('active', !open);
         window.requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
       });
       arrBar.appendChild(lyricsBtn);
 
-      var arrToolsBtn = el('button', { type: 'button', className: 'vf-subtab-btn' }, '工具·缩放 ▾');
+      var arrToolsBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-arr-tools-btn' }, tr('arr.toolsClosed'));
       arrToolsBtn.addEventListener('click', function () {
         var open = arrWs.getAttribute('data-vf-arr-tools') === 'open';
         arrWs.setAttribute('data-vf-arr-tools', open ? 'closed' : 'open');
-        arrToolsBtn.textContent = open ? '工具·缩放 ▾' : '收起缩放 ▴';
+        setTextIfChanged(arrToolsBtn, open ? tr('arr.toolsClosed') : tr('arr.toolsOpen'));
         arrToolsBtn.classList.toggle('active', !open);
         window.requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
       });
       arrBar.appendChild(arrToolsBtn);
 
-      var lyricsDrawerBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only' }, '轨/词抽屉');
+      var lyricsDrawerBtn = el('button', { type: 'button', className: 'vf-subtab-btn vf-landscape-only', 'data-vf-i18n': 'arr.drawerBtn' }, tr('arr.drawerBtn'));
       lyricsDrawerBtn.addEventListener('click', function () {
         var open = arrWs.getAttribute('data-vf-drawer') === 'lyrics';
         arrWs.setAttribute('data-vf-drawer', open ? '' : 'lyrics');
@@ -1807,15 +2062,15 @@
         syncDrawerScrim();
       });
       arrBar.appendChild(lyricsDrawerBtn);
-      if (arrTb) appendTempLandscapeButton(arrBar, '横屏编曲');
+      if (arrTb) appendTempLandscapeButton(arrBar, 'orient.enterLsArr');
 
-      var touchSeg = el('div', { className: 'vf-arr-touch-seg', role: 'group', 'aria-label': '触控模式' });
+      var touchSeg = el('div', { className: 'vf-arr-touch-seg', role: 'group', 'aria-label': tr('arr.touchAria'), 'data-vf-i18n-aria': 'arr.touchAria' });
       [
-        { id: 'browse', label: '浏览' },
-        { id: 'edit', label: '编辑' },
-        { id: 'draw', label: '画笔' }
+        { id: 'browse', i18n: 'arr.browse' },
+        { id: 'edit', i18n: 'arr.edit' },
+        { id: 'draw', i18n: 'arr.draw' }
       ].forEach(function (m) {
-        var tBtn = el('button', { type: 'button', className: 'vf-arr-touch-btn', 'data-vf-arr-mode': m.id }, m.label);
+        var tBtn = el('button', { type: 'button', className: 'vf-arr-touch-btn', 'data-vf-arr-mode': m.id, 'data-vf-i18n': m.i18n }, tr(m.i18n));
         tBtn.addEventListener('click', function () {
           if (m.id !== 'browse') arrWs.setAttribute('data-vf-arr-armed', '0');
           setArrTouchMode(m.id, true);
@@ -1828,16 +2083,16 @@
 
     var rollPanel = arrWs.querySelector('.roll-panel');
     if (rollPanel && !rollPanel.querySelector('.vf-arr-armed-bar')) {
-      var armedBar = el('div', { className: 'vf-arr-armed-bar vf-phone-only', role: 'toolbar', 'aria-label': '音符微调' });
+      var armedBar = el('div', { className: 'vf-arr-armed-bar vf-phone-only', role: 'toolbar', 'aria-label': tr('arr.armedAria'), 'data-vf-i18n-aria': 'arr.armedAria' });
       armedBar.innerHTML = ''
-        + '<span class="vf-arr-armed-lbl">已选音符</span>'
+        + '<span class="vf-arr-armed-lbl">' + tr('arr.selectedFallback') + '</span>'
         + '<div class="vf-arr-armed-acts">'
         + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="down">-1</button>'
         + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="up">+1</button>'
-        + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="voice">微调</button>'
-        + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="lyric">改词</button>'
-        + '  <button type="button" class="vf-arr-act-btn danger" data-vf-note-act="del">删音</button>'
-        + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="done" aria-label="完成选择">完成</button>'
+        + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="voice" data-vf-i18n="arr.actVoice">' + tr('arr.actVoice') + '</button>'
+        + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="lyric" data-vf-i18n="arr.actLyric">' + tr('arr.actLyric') + '</button>'
+        + '  <button type="button" class="vf-arr-act-btn danger" data-vf-note-act="del" data-vf-i18n="arr.actDel">' + tr('arr.actDel') + '</button>'
+        + '  <button type="button" class="vf-arr-act-btn" data-vf-note-act="done" aria-label="' + tr('arr.doneAria') + '" data-vf-i18n-aria="arr.doneAria" data-vf-i18n="common.done">' + tr('common.done') + '</button>'
         + '</div>';
       armedBar.addEventListener('click', function (ev) {
         var b = ev.target && ev.target.closest ? ev.target.closest('[data-vf-note-act]') : null;
@@ -1894,15 +2149,17 @@
         }
         if (t.closest('.roll-tools-seg button, .lyric-assist-bar button')) {
           window.requestAnimationFrame(function () {
+            var allTools = [].slice.call(arrWs.querySelectorAll('.roll-tools-seg button'));
             var activeTool = arrWs.querySelector('.roll-tools-seg button.active');
+            var activeIdx = activeTool ? allTools.indexOf(activeTool) : -1;
             var toolLbl = activeTool ? (activeTool.textContent || '') : '';
             var assistActive = [].slice.call(arrWs.querySelectorAll('.lyric-assist-bar button.primary'));
             var assistLbl = assistActive.map(function (b) { return b.textContent || ''; }).join(' ');
-            if (/逐字画旋律/.test(assistLbl) || /画音符|手绘|擦除/.test(toolLbl)) {
+            if (/逐字画旋律|Draw Melody|音節ごとに描画/i.test(assistLbl) || (activeIdx >= 1 && activeIdx <= 3) || /画音符|手绘|擦除|Draw|Erase|描画|手描|消去|消しゴム/i.test(toolLbl)) {
               arrWs.setAttribute('data-vf-arr-touch', 'draw');
-            } else if (/拖选音符配词/.test(assistLbl) || /选段/.test(toolLbl)) {
+            } else if (/拖选音符配词|Box-Select Notes|音符囲み割当/i.test(assistLbl) || activeIdx === 4 || /选段|Region|Range|範囲|区間/i.test(toolLbl)) {
               arrWs.setAttribute('data-vf-arr-touch', 'edit');
-            } else if (/选择/.test(toolLbl)) {
+            } else if (activeIdx === 0 || /选择|Select|選択/i.test(toolLbl)) {
               arrWs.setAttribute('data-vf-arr-touch', 'browse');
             }
             syncTouchUi();
@@ -2199,7 +2456,7 @@
           e.stopImmediatePropagation();
           var seg = arrWs.querySelector('.vf-arr-touch-seg');
           if (seg) {
-            seg.setAttribute('title', '请切至「编辑」点琴键定音');
+            seg.setAttribute('title', tr('arr.keyHint'));
           }
         }
       }, true);
@@ -2268,11 +2525,11 @@
       var filterActive = filterOpen || Boolean(indocInp && indocInp.value.trim()) || Boolean(onlyIpaBtn && onlyIpaBtn.classList.contains('active'));
 
       pexView.querySelectorAll('[data-vf-pex-act="search"]').forEach(function (b) {
-        setTextIfChanged(b, searchOpen ? '收起检索 ▴' : '检索·导入 ▾');
+        setTextIfChanged(b, searchOpen ? tr('pex.searchOpen') : tr('pex.searchClosed'));
         b.classList.toggle('active', searchOpen);
       });
       pexView.querySelectorAll('[data-vf-pex-act="filter"]').forEach(function (b) {
-        setTextIfChanged(b, filterOpen ? '收起筛选 ▴' : '筛选 ▾');
+        setTextIfChanged(b, filterOpen ? tr('pex.filterOpen') : tr('pex.filterClosed'));
         b.classList.toggle('active', filterActive);
       });
 
@@ -2288,7 +2545,7 @@
         var vuePinB = pexView.querySelector('.eap-foot-actions > button:nth-child(2)');
         setTextIfChanged(dIpa, ipaVal ? ('[' + ipaVal + ']') : '[IPA]');
         setTextIfChanged(dSt, statusEl ? (statusEl.textContent || '').trim() : '');
-        if (dPlay && vuePlay) setTextIfChanged(dPlay, (vuePlay.textContent || '').trim() || '试听');
+        if (dPlay && vuePlay) setTextIfChanged(dPlay, (vuePlay.textContent || '').trim() || tr('pex.play'));
         if (dPlay) {
           var nextPlayDis = Boolean(vuePlay && vuePlay.disabled);
           if (dPlay.disabled !== nextPlayDis) dPlay.disabled = nextPlayDis;
@@ -2308,14 +2565,14 @@
       var pexBar = el('div', { className: 'vf-subtab-bar vf-phone-only vf-portrait-only vf-pex-bar' });
       pexBar.innerHTML = ''
         + '<div class="vf-pex-bar-group">'
-        + '  <button type="button" class="vf-subtab-btn active" data-vf-pex-nav="reader">阅读</button>'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-nav="audition">声道<span class="vf-subtab-badge"></span></button>'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-nav="compare">双音对比<span class="vf-subtab-badge"></span></button>'
+        + '  <button type="button" class="vf-subtab-btn active" data-vf-pex-nav="reader"><span data-vf-i18n="pex.reader">' + tr('pex.reader') + '</span></button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-nav="audition"><span data-vf-i18n="pex.audition">' + tr('pex.audition') + '</span><span class="vf-subtab-badge"></span></button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-nav="compare"><span data-vf-i18n="pex.compare">' + tr('pex.compare') + '</span><span class="vf-subtab-badge"></span></button>'
         + '</div>'
         + '<div class="vf-pex-bar-group">'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-act="search">检索·导入 ▾</button>'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-act="filter">筛选 ▾</button>'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-act="guide">说明</button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-act="search">' + tr('pex.searchClosed') + '</button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-act="filter">' + tr('pex.filterClosed') + '</button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-act="guide" data-vf-i18n="pex.guide">' + tr('pex.guide') + '</button>'
         + '</div>';
       pexBar.addEventListener('click', function (ev) {
         var navBtn = ev.target && ev.target.closest ? ev.target.closest('[data-vf-pex-nav]') : null;
@@ -2352,8 +2609,8 @@
       var pexCtrl = topbar.querySelector('.pex-controls');
       if (pexCtrl && !pexCtrl.querySelector('.vf-pex-ls-tools')) {
         var lsBox = el('span', { className: 'vf-pex-ls-tools vf-landscape-only', style: 'display:inline-flex;gap:4px;' });
-        var lsSearch = el('button', { type: 'button', className: 'vf-subtab-btn', 'data-vf-pex-act': 'search' }, '检索·导入 ▾');
-        var lsFilter = el('button', { type: 'button', className: 'vf-subtab-btn', 'data-vf-pex-act': 'filter' }, '筛选 ▾');
+        var lsSearch = el('button', { type: 'button', className: 'vf-subtab-btn', 'data-vf-pex-act': 'search' }, tr('pex.searchClosed'));
+        var lsFilter = el('button', { type: 'button', className: 'vf-subtab-btn', 'data-vf-pex-act': 'filter' }, tr('pex.filterClosed'));
         lsSearch.addEventListener('click', function () {
           var so = pexView.getAttribute('data-vf-pex-search') === 'open';
           pexView.setAttribute('data-vf-pex-search', so ? 'closed' : 'open');
@@ -2378,10 +2635,10 @@
         + '  <span class="vf-pex-dock-status"></span>'
         + '</button>'
         + '<div class="vf-pex-dock-actions">'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-dock="play">试听</button>'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-dock="pinA">设为 A</button>'
-        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-dock="pinB">设为 B</button>'
-        + '  <button type="button" class="vf-subtab-btn active" data-vf-pex-dock="open">声道·韵律 ▸</button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-dock="play">' + tr('pex.play') + '</button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-dock="pinA" data-vf-i18n="pex.pinA">' + tr('pex.pinA') + '</button>'
+        + '  <button type="button" class="vf-subtab-btn" data-vf-pex-dock="pinB" data-vf-i18n="pex.pinB">' + tr('pex.pinB') + '</button>'
+        + '  <button type="button" class="vf-subtab-btn active" data-vf-pex-dock="open" data-vf-i18n="pex.openTract">' + tr('pex.openTract') + '</button>'
         + '</div>';
       dockBar.addEventListener('click', function (ev) {
         var btn = ev.target && ev.target.closest ? ev.target.closest('[data-vf-pex-dock]') : null;
@@ -2468,15 +2725,19 @@
     syncExploreState();
   }
 
-  function appendTempLandscapeButton(container, enterLabel) {
-    var btn = el('button', {
+  function appendTempLandscapeButton(container, enterKeyOrLabel) {
+    var isI18nKey = Boolean(I18N[enterKeyOrLabel]);
+    var attrs = {
       type: 'button',
-      className: 'vf-temp-ls-btn vf-phone-only',
-      'data-vf-enter-label': enterLabel
-    });
+      className: 'vf-temp-ls-btn vf-phone-only'
+    };
+    if (isI18nKey) attrs['data-vf-enter-key'] = enterKeyOrLabel;
+    else attrs['data-vf-enter-label'] = enterKeyOrLabel;
+    var btn = el('button', attrs);
     function syncLbl() {
       var activeTemp = currentProfile && currentProfile.tempOrientation === 'landscape';
-      setTextIfChanged(btn, activeTemp ? '退出横屏' : enterLabel);
+      var enterLbl = isI18nKey ? tr(enterKeyOrLabel) : enterKeyOrLabel;
+      setTextIfChanged(btn, activeTemp ? tr('orient.exitLs') : enterLbl);
     }
     syncLbl();
     btn.addEventListener('click', function () {
@@ -2506,11 +2767,13 @@
     var currentVal = targetRoot.getAttribute(attrName) || tabs[0].id;
     tabs.forEach(function (t) {
       var scopeCls = t.portraitOnly ? ' vf-portrait-only' : (t.landscapeOnly ? ' vf-landscape-only' : '');
-      var btn = el('button', {
+      var attrs = {
         type: 'button',
         'data-vf-tab-id': t.id,
         className: 'vf-subtab-btn' + (t.id === currentVal ? ' active' : '') + scopeCls
-      }, t.label);
+      };
+      if (t.i18n) attrs['data-vf-i18n'] = t.i18n;
+      var btn = el('button', attrs, t.i18n ? tr(t.i18n) : t.label);
       btn.addEventListener('click', function () {
         setSubtab(targetRoot, attrName, t.id, null);
         bar.querySelectorAll('.vf-subtab-btn[data-vf-tab-id]').forEach(function (b) {
@@ -2526,11 +2789,11 @@
     var settingsView = document.querySelector('.settings-view');
     if (!settingsView) return;
 
-    // Hide desktop Shortcuts tab button on phone (no data-tab attr upstream -> match button text)
+    // Hide desktop Shortcuts tab button on phone (no data-tab attr upstream -> match trilingual button text)
     if (currentProfile && currentProfile.formFactor === 'phone') {
       settingsView.querySelectorAll('.set-nav .nav-item').forEach(function (btn) {
         var txt = (btn.textContent || '').trim();
-        if (txt.indexOf('快捷键') !== -1) {
+        if (/快捷键|Shortcuts|ショートカット/i.test(txt)) {
           btn.classList.add('vf-desktop-only-setting');
         }
       });
@@ -2542,23 +2805,16 @@
     fullPane.querySelectorAll('.setting-row').forEach(function (row) {
       var label = (row.querySelector('.setting-k') && row.querySelector('.setting-k').textContent) || '';
       if (
-        label.indexOf('导航栏位置') !== -1 ||
-        label.indexOf('AI 抽屉') !== -1 ||
-        label.indexOf('AI 助手抽屉') !== -1 ||
-        label.indexOf('显示器') !== -1 ||
-        label.indexOf('缩放') !== -1
+        /导航栏位置|AI 抽屉|AI 助手抽屉|显示器|缩放|Navigation Bar Placement|AI Assistant Drawer|Display-Adaptive|UI Scale|ナビゲーションバー配置|AI アシスタントドロワー|ディスプレイ適応|全体ズーム/i.test(label)
       ) {
         row.classList.add('vf-desktop-only-setting');
       }
-      if (label.indexOf('应用更新下载源') !== -1) {
-        var webSel = row.querySelector('[aria-label="应用更新下载源"], .vc-sel');
+      if (/应用更新下载源|Update Download Source|更新ダウンロード元/i.test(label)) {
+        var webSel = row.querySelector('[aria-label="应用更新下载源"], [aria-label="Update Download Source"], [aria-label="更新ダウンロード元"], .vc-sel');
         if (webSel) webSel.classList.add('vf-android-hidden-web-update-source');
         var descEl = row.querySelector('.setting-desc');
         if (descEl) {
-          setTextIfChanged(
-            descEl,
-            'Android 端更新下载源（自动双源 / 官方服务器国内推荐 / GitHub 海外或代理）请在右侧「检查更新」原生更新面板中切换，国内直连异常时可一键切回官方服务器。'
-          );
+          setTextIfChanged(descEl, tr('set.updateSourceDesc'));
         }
       }
     });
@@ -2571,19 +2827,19 @@
     var fullText = fullPane.textContent || '';
 
     // Inject Mobile Orientation & Pack Manager panel at top of Layout tab
-    var isLayoutTab = fullText.indexOf('工作区信息密度') !== -1;
+    var isLayoutTab = /工作区信息密度|Information Density|情報密度/i.test(fullText);
     if (isLayoutTab && !document.getElementById('vf-mobile-orient-panel')) {
       var panel = el('div', { id: 'vf-mobile-orient-panel', className: 'panel' });
       panel.innerHTML = ''
-        + '<div class="p-head"><span>Android 设备形态与屏幕方向</span><span id="vf-orient-summary" class="mono muted"></span></div>'
+        + '<div class="p-head"><span data-vf-i18n="set.orientHead">' + tr('set.orientHead') + '</span><span id="vf-orient-summary" class="mono muted"></span></div>'
         + '<div class="p-body" style="padding:12px;display:flex;flex-direction:column;gap:10px;">'
         + '  <div class="setting-row">'
-        + '    <div><div class="setting-k">默认屏幕方向</div><div class="setting-desc">支持自动旋转或锁定竖屏/横屏，切换时保留全部编辑进度</div></div>'
+        + '    <div><div class="setting-k" data-vf-i18n="set.orientKey">' + tr('set.orientKey') + '</div><div class="setting-desc" data-vf-i18n="set.orientDesc">' + tr('set.orientDesc') + '</div></div>'
         + '    <div class="vf-orient-seg">' + buildOrientationSegmentedHtml((currentProfile && currentProfile.defaultOrientation) || 'auto') + '</div>'
         + '  </div>'
         + '  <div class="setting-row">'
-        + '    <div><div class="setting-k">离线神经网络模型包管理</div><div class="setting-desc">查看内置模型状态、分包下载进度或挂载自定义 ONNX 权重</div></div>'
-        + '    <button type="button" class="btn sm" id="vf-open-packs-btn">管理模型包</button>'
+        + '    <div><div class="setting-k" data-vf-i18n="set.packsKey">' + tr('set.packsKey') + '</div><div class="setting-desc" data-vf-i18n="set.packsDesc">' + tr('set.packsDesc') + '</div></div>'
+        + '    <button type="button" class="btn sm" id="vf-open-packs-btn" data-vf-i18n="set.packsBtn">' + tr('set.packsBtn') + '</button>'
         + '  </div>'
         + '</div>';
       panel.querySelectorAll('[data-vf-orient]').forEach(function (b) {
@@ -2606,12 +2862,12 @@
     }
 
     // Also surface Pack Manager directly on Engine & Models tab
-    var isEngineTab = fullText.indexOf('本地轻量化模型矩阵') !== -1;
+    var isEngineTab = /本地轻量化模型矩阵|Local Lightweight Model Matrix|ローカル軽量モデルマトリックス/i.test(fullText);
     if (isEngineTab && !document.getElementById('vf-engine-packs-card')) {
       var engineCard = el('div', { id: 'vf-engine-packs-card', className: 'editorial-card vf-engine-packs-card' });
       engineCard.innerHTML = ''
-        + '<div><div class="setting-k">Android 离线模型包安装与同步</div><div class="setting-desc">管理分包下载（核心合成 / 声道重建 / 48 kHz 降噪 / 声纹）或从手机存储导入自定义模型包</div></div>'
-        + '<button type="button" class="btn sm primary" id="vf-engine-open-packs-btn">打开模型包管理器</button>';
+        + '<div><div class="setting-k" data-vf-i18n="set.enginePacksKey">' + tr('set.enginePacksKey') + '</div><div class="setting-desc" data-vf-i18n="set.enginePacksDesc">' + tr('set.enginePacksDesc') + '</div></div>'
+        + '<button type="button" class="btn sm primary" id="vf-engine-open-packs-btn" data-vf-i18n="set.enginePacksBtn">' + tr('set.enginePacksBtn') + '</button>';
       var epBtn = engineCard.querySelector('#vf-engine-open-packs-btn');
       if (epBtn) {
         epBtn.addEventListener('click', function () {
@@ -2764,7 +3020,7 @@
       if (toast) toast.classList.remove('open');
       return;
     }
-    var txt = String(message || (ok ? '已保存导出文件' : '导出未完成'));
+    var txt = String(message || (ok ? tr('export.ok') : tr('export.fail')));
     if (!toast) {
       toast = el('div', { id: 'vf-android-export-toast', role: 'status', 'aria-live': 'polite' });
       document.body.appendChild(toast);
@@ -2800,18 +3056,19 @@
       setMoreSheetOpen(false);
       return 'handled';
     }
-    // 2. Header menus (.look-menu / .help-menu)
-    if (document.querySelector('.look-menu, .help-menu')) {
+    // 2. Header menus (.look-menu / .lang-menu / .help-menu)
+    if (document.querySelector('.look-menu, .lang-menu, .help-menu')) {
       closeOpenTopBarMenus();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
       return 'handled';
     }
+    var SEL_CLOSE_BTN = 'button[aria-label*="关闭"], button[title*="关闭"], button[aria-label*="Close" i], button[title*="Close" i], button[aria-label*="閉じる"], button[title*="閉じる"]';
     // 3. Context menus & popovers (innermost menus first, avoid leaking Escape to Settings/AI Drawer)
     var popover = document.querySelector('#vcSelectMenu')
       || document.querySelector('.phoneme-batch-popover, .equalize-popover')
       || document.querySelector('.send-audio-popover, .ss-clip-ctx-menu, .rt-phone-ctx, .rt-phone-popover, .voice-popup, .phonation-popup, .dict-popover, .roll-more-popover, .rm-dict-popover, .rm-syntax-popover, #tgReadingMenu, .rt-reading-menu, .er-sel-popover, .er-ctx-menu');
     if (popover) {
-      var pClose = popover.querySelector('button[aria-label*="关闭"], button[title*="关闭"]');
+      var pClose = popover.querySelector(SEL_CLOSE_BTN);
       if (pClose) {
         pClose.click();
         return 'handled';
@@ -2834,7 +3091,7 @@
     // 4. Modals, StyleLab & Tour overlay
     var tourConfirm = document.querySelector('.vc-tour-confirm-mask');
     if (tourConfirm) {
-      var tcCancel = tourConfirm.querySelector('button[aria-label="取消"], button[title="取消"], button[aria-label*="关闭"]');
+      var tcCancel = tourConfirm.querySelector('button[aria-label="取消"], button[title="取消"], button[aria-label="Cancel"], button[title="Cancel"], button[aria-label="キャンセル"], button[title="キャンセル"], ' + SEL_CLOSE_BTN);
       if (tcCancel) {
         tcCancel.click();
       } else {
@@ -2845,7 +3102,7 @@
     var modalMasks = document.querySelectorAll('dialog[open], .export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, .vc-tour-root, .kf-popover, .pd-import-modal, .ap-modal-card, .midi-modal-card, .batch-fill-card, .missing-ipa-modal-card, .rm-reconstruct-dialog, .style-lab-float');
     var modalMask = modalMasks.length ? modalMasks[modalMasks.length - 1] : null;
     if (modalMask) {
-      var mClose = modalMask.querySelector('button[aria-label*="关闭"], button[title*="关闭"], .vc-tour-icon-close');
+      var mClose = modalMask.querySelector(SEL_CLOSE_BTN + ', .vc-tour-icon-close');
       if (mClose) {
         mClose.click();
       } else if (modalMask.tagName === 'DIALOG' && typeof modalMask.close === 'function') {
@@ -2912,21 +3169,23 @@
     if (ipaToolsOpen) {
       ipaToolsOpen.setAttribute('data-vf-ipa-tools', 'closed');
       var tBtn = ipaToolsOpen.querySelector('.vf-ipa-tools-toggle');
-      if (tBtn) { tBtn.textContent = '筛选 ▾'; tBtn.classList.remove('active'); }
+      if (tBtn) { setTextIfChanged(tBtn, tr('ipa.filterClosed')); tBtn.classList.remove('active'); }
       return 'handled';
     }
     var arrLyricsOpen = document.querySelector('.vf-orient-portrait .arranger-workspace[data-vf-arr-lyrics="open"]');
     if (arrLyricsOpen) {
       arrLyricsOpen.setAttribute('data-vf-arr-lyrics', 'closed');
-      var lBtn = arrLyricsOpen.querySelector('.vf-arr-subtabs .vf-portrait-only');
-      if (lBtn) { lBtn.textContent = '歌词·声部 ▾'; lBtn.classList.remove('active'); }
+      var lBtn = arrLyricsOpen.querySelector('.vf-arr-lyrics-btn, .vf-arr-subtabs .vf-portrait-only');
+      if (lBtn) { setTextIfChanged(lBtn, tr('arr.lyricsClosed')); lBtn.classList.remove('active'); }
       window.requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
       return 'handled';
     }
     // 7. Open slide-out workbench drawers & corpus drawer
     var corpusDrawer = document.querySelector('.rm-corpus-drawer');
     if (corpusDrawer) {
-      var corpusClose = document.querySelector('button[aria-label="收起语料目录"]');
+      var corpusClose = document.querySelector(
+        'button[aria-label="收起语料目录"], button[aria-label="Collapse corpus drawer"], button[aria-label="コーパスドロワーを閉じる"]'
+      );
       if (corpusClose) corpusClose.click();
       else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
       return 'handled';
@@ -2984,12 +3243,34 @@
       var mask = masks[i];
       if (!mask || mask.dataset.vfAutoClosed === '1') continue;
       mask.dataset.vfAutoClosed = '1';
-      var closeBtn = mask.querySelector('button[aria-label="关闭检查更新弹窗"]');
+      var closeBtn = mask.querySelector(
+        'button[aria-label="关闭检查更新弹窗"], button[aria-label="Close update dialog"], button[aria-label="更新ダイアログを閉じる"]'
+      );
       if (closeBtn) closeBtn.click();
       if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.openAppUpdater === 'function') {
         window.VoxFiguraAndroid.openAppUpdater();
       }
     }
+  }
+
+  function refreshLocalizedMobileChrome() {
+    var loc = getUiLocale();
+    syncNativeLocale(false);
+    if (loc === lastAppliedLocale) return;
+    lastAppliedLocale = loc;
+
+    document.querySelectorAll('[data-vf-i18n]').forEach(function (node) {
+      var k = node.getAttribute('data-vf-i18n');
+      if (k) setTextIfChanged(node, tr(k));
+    });
+    document.querySelectorAll('[data-vf-i18n-aria]').forEach(function (node) {
+      var k = node.getAttribute('data-vf-i18n-aria');
+      if (k) node.setAttribute('aria-label', tr(k));
+    });
+    document.querySelectorAll('[data-vf-i18n-title]').forEach(function (node) {
+      var k = node.getAttribute('data-vf-i18n-title');
+      if (k) node.setAttribute('title', tr(k));
+    });
   }
 
   var lastKeepScreenOn = false;
@@ -3011,6 +3292,7 @@
     window.requestAnimationFrame(function () {
       rafScheduled = false;
       mountMobileChrome();
+      refreshLocalizedMobileChrome();
       syncOrientationControls();
       enhanceWorkbenchSubtabs();
       enhanceSettingsView();
@@ -3128,10 +3410,10 @@
       }, 120);
     });
 
-    // Teleported .pd-import-modal "前往汉字音典面板" lives outside .pd-shell: switch Portrait to list
+    // Teleported .pd-import-modal "前往汉字音典面板" / "Open MCPDict Panel" / "漢字音典パネルへ" lives outside .pd-shell: switch Portrait to list
     document.addEventListener('click', function (ev) {
       var btn = ev.target && ev.target.closest ? ev.target.closest('.pd-import-modal button') : null;
-      if (!btn || (btn.textContent || '').indexOf('前往汉字音典面板') === -1) return;
+      if (!btn || !/前往汉字音典面板|Open MCPDict Panel|漢字音典パネルへ/i.test(btn.textContent || '')) return;
       var root = document.documentElement;
       if (!root.classList.contains('vf-android-phone') || !root.classList.contains('vf-orient-portrait')) return;
       var pdShell = document.querySelector('.pd-shell');
@@ -3140,10 +3422,16 @@
   }
 
   function startOverlayObserver() {
+    syncNativeLocale(true);
     syncFromNativeOrWindow();
     scheduleSync();
     installTouchBridges();
     installDialectTourAndModalBridge();
+    window.addEventListener('vocalcut:locale-change', function () {
+      lastAppliedLocale = '';
+      syncNativeLocale(true);
+      scheduleSync();
+    });
     if (!window.__VF_UPDATE_BTN_HOOKED__) {
       window.__VF_UPDATE_BTN_HOOKED__ = true;
       document.addEventListener('click', function (ev) {
@@ -3151,7 +3439,7 @@
         var btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
         if (!btn || btn.closest('.vc-upd-dialog') || btn.closest('#vf-mobile-more-sheet')) return;
         var label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-        if (btn.classList.contains('hdr-update-trigger') || /^(?:检查更新|检查更新与说明|发现新版本\s+v)/.test(label)) {
+        if (btn.classList.contains('hdr-update-trigger') || /^(?:检查更新|检查更新与说明|发现新版本\s+v|Check Updates|Updates & Release Notes|Update\s+v|更新を確認|更新確認とリリースノート|新版\s+v)/i.test(label)) {
           ev.preventDefault();
           ev.stopPropagation();
           closeOpenTopBarMenus();
@@ -3177,7 +3465,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'data-theme', 'data-style', 'data-bg', 'disabled']
+      attributeFilter: ['class', 'lang', 'data-locale', 'data-theme', 'data-style', 'data-bg', 'disabled']
     });
   }
 
