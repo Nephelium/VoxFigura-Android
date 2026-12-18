@@ -1,7 +1,7 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "80b5a0cb9d9daf35416f5eee9cc1f648f113b47c",
-  "upstream_dirty": true,
+  "upstream_commit": "a8c4f2a332f1554979b2477b0736565c04810bcb",
+  "upstream_dirty": false,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
     "https://nephelium.github.io/VoxFigura/app/"
@@ -1873,8 +1873,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 345016,
-      "target_sha256": "f8ec20bb0f3b28433acad03f8f028d88f17993844c053a73abfe6499a24cbf41",
+      "target_bytes": 345095,
+      "target_sha256": "a68b78afca2cf8ccb2cdce3cf642acadc2c26873a8de787bc50399866e3afd82",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2181,10 +2181,10 @@
   ],
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
-    "manifest_bytes": 81389,
-    "manifest_sha256": "e4be9af0c4bb7c2e1cf1886749497b1cea6cf8d1a0b80a1265110e9b4375b582",
-    "file_count": 484,
-    "total_bytes": 40271888
+    "manifest_bytes": 81888,
+    "manifest_sha256": "c292d9e8cb0df1d715fc78ea1710cff097a39e5c19e7d052751f65c4f2a7be05",
+    "file_count": 487,
+    "total_bytes": 42349954
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

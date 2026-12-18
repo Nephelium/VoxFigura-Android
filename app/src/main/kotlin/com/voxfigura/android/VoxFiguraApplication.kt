@@ -86,10 +86,31 @@ class VoxFiguraApplication : Application() {
             vox2SpkEncoder = vox2SpkEncoder,
         )
     }
+    private val persistentDataRoot: java.io.File by lazy {
+        (noBackupFilesDir ?: filesDir).apply { mkdirs() }
+    }
+
+    private fun migrateLegacyMcpDictStorage(targetRoot: java.io.File) {
+        val oldDir = java.io.File(cacheDir, "external-lexicons/mcpdict")
+        val newDir = java.io.File(targetRoot, "external-lexicons/mcpdict")
+        if (!oldDir.isDirectory || newDir.exists()) return
+        runCatching {
+            newDir.parentFile?.mkdirs()
+            if (!oldDir.renameTo(newDir)) {
+                oldDir.copyRecursively(newDir, overwrite = false)
+                oldDir.deleteRecursively()
+            }
+            Log.i("VoxFigura", "Migrated MCPDict state from cacheDir to persistent noBackupFilesDir")
+        }.onFailure { err ->
+            Log.w("VoxFigura", "Legacy MCPDict migration skipped: ${err.message}")
+        }
+    }
+
     val mcpDictPickerDelegate = AtomicReference<McpDictFilePicker?>(null)
     val mcpDictBridge: McpDictBridge by lazy {
+        migrateLegacyMcpDictStorage(persistentDataRoot)
         McpDictBridge(
-            cacheRootDir = cacheDir,
+            cacheRootDir = persistentDataRoot,
             assetSource = AndroidAssetSource(this),
             dbFactory = AndroidMcpSqliteDbFactory(),
             contentOpener = AndroidMcpContentOpener(this),
@@ -103,11 +124,20 @@ class VoxFiguraApplication : Application() {
         }
     }
     val localEngineServer: LocalEngineServer by lazy {
+        // Distinct stable preferred loopback ports per flavor so offlineFull and lite can coexist
+        // while keeping WebView localStorage/IndexedDB origin constant across cold restarts.
+        val preferredPorts = if (BuildConfig.BUNDLED_OFFLINE_MODELS) {
+            listOf(47391, 47393, 47395)
+        } else {
+            listOf(47392, 47394, 47396)
+        }
         LocalEngineServer(
             LocalEngineServices(
                 assetSource = AndroidAssetSource(this),
                 cacheDir = cacheDir,
                 appVersionName = BuildConfig.VERSION_NAME,
+                userDataDir = java.io.File(persistentDataRoot, "user-data"),
+                preferredPorts = preferredPorts,
                 sessionManager = sessionManager,
                 vtlEngine = vtlGeometryEngine,
                 poseBank = poseBank,

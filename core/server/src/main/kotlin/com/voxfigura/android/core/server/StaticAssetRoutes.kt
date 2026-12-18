@@ -25,6 +25,7 @@ private val ASSET_MIME_TYPES: Map<String, ContentType> = mapOf(
     "mjs" to ContentType("application", "javascript").withParameter("charset", "utf-8"),
     "css" to ContentType.Text.CSS.withParameter("charset", "utf-8"),
     "json" to ContentType.Application.Json.withParameter("charset", "utf-8"),
+    "vcproj" to ContentType.Application.Json.withParameter("charset", "utf-8"),
     "svg" to ContentType.Image.SVG,
     "png" to ContentType.Image.PNG,
     "webp" to ContentType("image", "webp"),

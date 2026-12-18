@@ -26,12 +26,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.net.BindException
 import java.security.SecureRandom
 
 data class LocalEngineServices(
     val assetSource: AssetSource,
     val cacheDir: File,
     val appVersionName: String,
+    val userDataDir: File? = null,
+    val preferredPorts: List<Int> = listOf(0),
     val sessionManager: EngineSessionManager? = null,
     val vtlEngine: VtlGeometryEngine? = null,
     val poseBank: CanonicalM33PoseBank? = null,
@@ -71,6 +74,9 @@ class LocalEngineServer(
         cacheDir = services.cacheDir,
         backend = services.mediaEncoderBackend,
     )
+    private val userLexiconBackupStore = UserLexiconBackupStore(
+        lexiconDir = File(services.userDataDir ?: File(services.cacheDir, "user-data"), "lexicon"),
+    )
     private val lock = Any()
 
     @Volatile
@@ -90,98 +96,137 @@ class LocalEngineServer(
             val bootNonce = randomHex(16)
             boundPort = 0
 
-            val server = embeddedServer(
-                factory = CIO,
-                configure = {
-                    connector {
-                        host = "127.0.0.1"
-                        port = 0
-                    }
-                    connectionIdleTimeoutSeconds = 180
-                },
-            ) {
-                intercept(ApplicationCallPipeline.Plugins) {
-                    val allowed = ServerSecurityGuard.enforceRequestGuard(
-                        call = call,
-                        port = boundPort,
-                        expectedToken = sessionToken,
-                        expectedBootNonce = bootNonce,
-                    )
-                    if (!allowed) {
-                        finish()
-                    }
+            val candidatePorts = buildList {
+                for (p in services.preferredPorts) {
+                    if (p in 1..65535 && p !in this) add(p)
                 }
-                intercept(ApplicationCallPipeline.Call) {
-                    try {
-                        proceed()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (err: Exception) {
-                        runCatching {
-                            android.util.Log.e(
-                                "VoxFigura",
-                                "Unhandled /api error on ${call.request.path()}: ${err.message}",
-                                err,
-                            )
+                add(0)
+            }
+
+            var startedServer: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+            var actualPort = 0
+            var lastBindError: Throwable? = null
+
+            for (candidatePort in candidatePorts) {
+                val server = embeddedServer(
+                    factory = CIO,
+                    configure = {
+                        connector {
+                            host = "127.0.0.1"
+                            port = candidatePort
                         }
-                        if (!call.response.isCommitted && call.request.path().startsWith("/api/")) {
-                            ServerSecurityGuard.respondError(
-                                call = call,
-                                status = HttpStatusCode.InternalServerError,
-                                code = "internal_error",
-                                hint = err.message ?: err.javaClass.simpleName,
-                            )
+                        reuseAddress = true
+                        connectionIdleTimeoutSeconds = 600
+                    },
+                ) {
+                    intercept(ApplicationCallPipeline.Plugins) {
+                        val allowed = ServerSecurityGuard.enforceRequestGuard(
+                            call = call,
+                            port = boundPort,
+                            expectedToken = sessionToken,
+                            expectedBootNonce = bootNonce,
+                        )
+                        if (!allowed) {
                             finish()
-                        } else {
-                            throw err
                         }
+                    }
+                    intercept(ApplicationCallPipeline.Call) {
+                        try {
+                            proceed()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (err: Exception) {
+                            runCatching {
+                                android.util.Log.e(
+                                    "VoxFigura",
+                                    "Unhandled /api error on ${call.request.path()}: ${err.message}",
+                                    err,
+                                )
+                            }
+                            if (!call.response.isCommitted && call.request.path().startsWith("/api/")) {
+                                ServerSecurityGuard.respondError(
+                                    call = call,
+                                    status = HttpStatusCode.InternalServerError,
+                                    code = "internal_error",
+                                    hint = err.message ?: err.javaClass.simpleName,
+                                )
+                                finish()
+                            } else {
+                                throw err
+                            }
+                        }
+                    }
+
+                    routing {
+                        registerAuxiliaryAndBridgeRoutes(
+                            sessionManager = services.sessionManager,
+                            cacheDir = services.cacheDir,
+                            appVersionName = services.appVersionName,
+                            portProvider = { boundPort },
+                        )
+                        registerUserDataRoutes(
+                            store = userLexiconBackupStore,
+                        )
+                        registerStudioMediaRoutes(
+                            cacheDir = services.cacheDir,
+                            jobManager = studioMediaJobManager,
+                            compressedAudioDecoder = services.compressedAudioDecoder,
+                        )
+                        registerVtlApiRoutes(
+                            services = services,
+                            interactiveDispatcher = interactiveDispatcher,
+                            heavyDispatcher = heavyDispatcher,
+                        )
+                        registerModelApiRoutes(
+                            services = services,
+                            interactiveDispatcher = interactiveDispatcher,
+                            heavyDispatcher = heavyDispatcher,
+                        )
+                        registerM27ApiRoutes(
+                            services = services,
+                            interactiveDispatcher = interactiveDispatcher,
+                            heavyDispatcher = heavyDispatcher,
+                        )
+                        registerMcpDictApiRoutes(
+                            services = services,
+                            heavyDispatcher = heavyDispatcher,
+                        )
+                        // Static catch-all MUST be registered last so /api/* always matches first
+                        registerStaticAssetRoutes(
+                            assetSource = services.assetSource,
+                            sessionToken = sessionToken,
+                            bootNonce = bootNonce,
+                        )
                     }
                 }
 
-                routing {
-                    registerAuxiliaryAndBridgeRoutes(
-                        sessionManager = services.sessionManager,
-                        cacheDir = services.cacheDir,
-                        appVersionName = services.appVersionName,
-                        portProvider = { boundPort },
-                    )
-                    registerStudioMediaRoutes(
-                        cacheDir = services.cacheDir,
-                        jobManager = studioMediaJobManager,
-                        compressedAudioDecoder = services.compressedAudioDecoder,
-                    )
-                    registerVtlApiRoutes(
-                        services = services,
-                        interactiveDispatcher = interactiveDispatcher,
-                        heavyDispatcher = heavyDispatcher,
-                    )
-                    registerModelApiRoutes(
-                        services = services,
-                        interactiveDispatcher = interactiveDispatcher,
-                        heavyDispatcher = heavyDispatcher,
-                    )
-                    registerM27ApiRoutes(
-                        services = services,
-                        interactiveDispatcher = interactiveDispatcher,
-                        heavyDispatcher = heavyDispatcher,
-                    )
-                    registerMcpDictApiRoutes(
-                        services = services,
-                        heavyDispatcher = heavyDispatcher,
-                    )
-                    // Static catch-all MUST be registered last so /api/* always matches first
-                    registerStaticAssetRoutes(
-                        assetSource = services.assetSource,
-                        sessionToken = sessionToken,
-                        bootNonce = bootNonce,
-                    )
+                try {
+                    server.start(wait = false)
+                    actualPort = runBlocking {
+                        server.engine.resolvedConnectors().first().port
+                    }
+                    startedServer = server
+                    break
+                } catch (err: Exception) {
+                    runCatching { server.stop(100L, 300L) }
+                    val isBindConflict = generateSequence<Throwable>(err) { it.cause }
+                        .any { it is BindException }
+                    if (isBindConflict && candidatePort != 0) {
+                        lastBindError = err
+                        runCatching {
+                            android.util.Log.w(
+                                "VoxFigura",
+                                "Preferred loopback port $candidatePort unavailable, trying next candidate",
+                            )
+                        }
+                        continue
+                    }
+                    throw err
                 }
             }
 
-            server.start(wait = false)
-            val actualPort = runBlocking {
-                server.engine.resolvedConnectors().first().port
-            }
+            val server = startedServer
+                ?: throw IllegalStateException("Unable to bind LocalEngineServer loopback port", lastBindError)
             boundPort = actualPort
             engine = server
             return StartedServerInfo(

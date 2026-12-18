@@ -57,11 +57,27 @@ data class AnnotationTrajectoryRequest(
     val trillModulated: Boolean = false,
     val hasSegmentEdits: Boolean = false,
     val timbreAnchor: TimbreAnchorSpec? = null,
+    val synthMode: String = "physical",
 )
+
+data class ControlChunkSpec(
+    val index: Int,
+    val startFrame: Int,
+    val endFrame: Int,
+    val leftIsSilence: Boolean,
+    val rightIsSilence: Boolean,
+    val cutReason: String,
+) {
+    val numFrames: Int get() = endFrame - startFrame
+}
 
 data class AnnotationTrajectoryResult(
     val track50: ArticulatoryTrack50Hz,
     val articulationMs: Long,
     val usedIpa2Tract: Boolean,
     val pressurePa200: FloatArray,
+    val visualTract19_50hz: Array<FloatArray>? = null,
+    val visualLarynxHeight50hz: FloatArray? = null,
+    val visualManualRoot50hz: BooleanArray? = null,
+    val visualRetargetingApplied: Boolean = false,
 )

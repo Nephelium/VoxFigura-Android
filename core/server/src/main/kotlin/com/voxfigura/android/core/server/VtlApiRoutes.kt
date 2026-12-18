@@ -528,7 +528,56 @@ internal fun Route.registerVtlApiRoutes(
         val pressurePa: FloatArray,
         val articulationMs: Long,
         val usedIpa2Tract: Boolean,
+        val spans: List<AnnotationSpanInput> = emptyList(),
+        val visualTract19_50hz: Array<FloatArray>? = null,
+        val visualLarynxHeight50hz: FloatArray? = null,
+        val visualManualRoot50hz: BooleanArray? = null,
+        val visualRetargetingApplied: Boolean = false,
     )
+
+    fun kotlinx.serialization.json.JsonObjectBuilder.putVisualTrackFields(
+        track50: ArticulatoryTrack50Hz,
+        resolved: ResolvedSynthTrajectory,
+    ) {
+        val visTract = resolved.visualTract19_50hz
+        put(
+            "tract_control_50hz",
+            buildJsonArray {
+                if (visTract != null && visTract.size == track50.frames) {
+                    for (t in 0 until track50.frames) {
+                        val row = visTract[t]
+                        add(buildJsonArray { for (k in 0 until 19) add(JsonPrimitive(round(row[k].toDouble() * 1e6) / 1e6)) })
+                    }
+                } else {
+                    for (t in 0 until track50.frames) {
+                        add(buildJsonArray { for (k in 0 until 19) add(JsonPrimitive(track50.m33PhysFlat[t * 33 + M33Contract.M33_TO_VTL19[k]])) })
+                    }
+                }
+            },
+        )
+        val visLh = resolved.visualLarynxHeight50hz
+        if (visLh != null && visLh.size == track50.frames) {
+            var maxAbsLh = 0.0
+            for (v in visLh) {
+                val av = abs(v.toDouble())
+                if (av > maxAbsLh) maxAbsLh = av
+            }
+            if (maxAbsLh > 1e-3) {
+                put(
+                    "tract_larynx_height_50hz",
+                    buildJsonArray { visLh.forEach { v -> add(JsonPrimitive(round(v.toDouble() * 1e5) / 1e5)) } },
+                )
+            }
+        }
+        val visMr = resolved.visualManualRoot50hz
+        if (visMr != null && visMr.size == track50.frames && visMr.any { it }) {
+            put(
+                "tract_manual_root_50hz",
+                buildJsonArray { visMr.forEach { v -> add(JsonPrimitive(v)) } },
+            )
+        }
+        put("visual_retargeting_applied", JsonPrimitive(resolved.visualRetargetingApplied))
+    }
 
     suspend fun extractCustomSpeakerEmb(obj: JsonObject): FloatArray? {
         val b64 = (obj["speaker_wav_base64"] ?: obj["speaker_ref_wav_base64"] ?: obj["speaker_ref_base64"]).stringOrNull()
@@ -556,6 +605,7 @@ internal fun Route.registerVtlApiRoutes(
     suspend fun resolveAnnotationTrajectory(
         obj: JsonObject,
         timbreAnchor: TimbreAnchorSpec? = null,
+        synthMode: String = "physical",
     ): ResolvedSynthTrajectory {
         val predictArt = obj["predict_articulation"].booleanOrNull() ?: false
         val refInpaint = obj["reference_inpaint"].booleanOrNull() ?: false
@@ -922,6 +972,7 @@ internal fun Route.registerVtlApiRoutes(
             trillModulated = trillModulated,
             hasSegmentEdits = hasSegmentEdits,
             timbreAnchor = timbreAnchor,
+            synthMode = synthMode,
         )
         val solved = withContext(heavyDispatcher) {
             synthesisPipeline.solveAnnotationTrajectory(req)
@@ -934,6 +985,11 @@ internal fun Route.registerVtlApiRoutes(
             pressurePa = solved.pressurePa200,
             articulationMs = solved.articulationMs,
             usedIpa2Tract = solved.usedIpa2Tract,
+            spans = parsedSpans,
+            visualTract19_50hz = solved.visualTract19_50hz,
+            visualLarynxHeight50hz = solved.visualLarynxHeight50hz,
+            visualManualRoot50hz = solved.visualManualRoot50hz,
+            visualRetargetingApplied = solved.visualRetargetingApplied,
         )
     }
 
@@ -971,7 +1027,7 @@ internal fun Route.registerVtlApiRoutes(
             return@post
         }
 
-        val resolved = runCatching { resolveAnnotationTrajectory(obj, timbreAnchor) }.getOrElse { err ->
+        val resolved = runCatching { resolveAnnotationTrajectory(obj, timbreAnchor, synthMode = requestedMode) }.getOrElse { err ->
             val msg = err.message ?: "合成参数无效"
             val isMissingModel = msg.contains("未就绪")
             val isOutOfRange = msg.contains("超出 60 秒单窗上限") || msg.contains("为空（0 帧）")
@@ -1017,7 +1073,16 @@ internal fun Route.registerVtlApiRoutes(
             Base64.getEncoder().encodeToString(WavCodec.encodePcm16Wav(pcmFinal, sr48))
         }
         val geoFrames = if (includeGeo) {
-            withContext(interactiveDispatcher) { vtlEngine.extractM27AnimV3(speaker, track50, fps = 25) }
+            withContext(interactiveDispatcher) {
+                vtlEngine.extractM27AnimV3(
+                    speaker = speaker,
+                    track50Hz = track50,
+                    fps = 25,
+                    visualTract19_50hz = resolved.visualTract19_50hz,
+                    visualLarynxHeight50hz = resolved.visualLarynxHeight50hz,
+                    visualManualRoot50hz = resolved.visualManualRoot50hz,
+                )
+            }
         } else emptyList()
         val elapsedMs = System.currentTimeMillis() - t0
 
@@ -1047,14 +1112,7 @@ internal fun Route.registerVtlApiRoutes(
             put("missing_recorded_articulation", JsonArray(emptyList()))
             put("ignored_geometry_fields", JsonArray(emptyList()))
             put("m27_control_50hz_pa", buildJsonArray { m27Ctrl.forEach { r -> add(buildJsonArray { r.forEach { add(JsonPrimitive(it)) } }) } })
-            put(
-                "tract_control_50hz",
-                buildJsonArray {
-                    for (t in 0 until track50.frames) {
-                        add(buildJsonArray { for (k in 0 until 19) add(JsonPrimitive(track50.m33PhysFlat[t * 33 + M33Contract.M33_TO_VTL19[k]])) })
-                    }
-                },
-            )
+            putVisualTrackFields(track50, resolved)
         }.toString()
         ServerSecurityGuard.respondJsonString(call, payload)
     }
@@ -1098,7 +1156,7 @@ internal fun Route.registerVtlApiRoutes(
             return@post
         }
 
-        val resolved = runCatching { resolveAnnotationTrajectory(obj, timbreAnchor) }.getOrElse { err ->
+        val resolved = runCatching { resolveAnnotationTrajectory(obj, timbreAnchor, synthMode = requestedMode) }.getOrElse { err ->
             val msg = err.message ?: "流式合成参数无效"
             val isMissingModel = msg.contains("未就绪")
             val isOutOfRange = msg.contains("超出 60 秒单窗上限") || msg.contains("为空（0 帧）")
@@ -1119,8 +1177,15 @@ internal fun Route.registerVtlApiRoutes(
         val totalSamples = resolved.sampleCount48
         val stepSamples = 48_000 / resolved.stepHz
         val gate48 = AudioPostProcessor.buildPressureGate48k(resolved.pressurePa, stepSamples, totalSamples)
-        val chunkFrames = 100
-        val totalChunks = (track50.frames + chunkFrames - 1) / chunkFrames
+        val plannedChunks = CoreSynthesisPipeline.planControlChunks(
+            track50 = track50,
+            spans = resolved.spans,
+            stepHz = resolved.stepHz,
+            maxFrames = CoreSynthesisPipeline.DEFAULT_MAX_CHUNK_FRAMES,
+            firstChunkMaxFrames = CoreSynthesisPipeline.DEFAULT_FIRST_STREAM_FRAMES,
+            splitOnPauses = true,
+        )
+        val totalChunks = plannedChunks.size
 
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.response.header("X-Accel-Buffering", "no")
@@ -1148,16 +1213,9 @@ internal fun Route.registerVtlApiRoutes(
                 put("voice_profile", JsonPrimitive(if (customSpkEmb != null) "custom-reference" else if (spkProf == SpeakerProfile.FEMALE) "default-female" else "default-male"))
                 put("total_chunks", JsonPrimitive(totalChunks))
                 put("parallel_workers", JsonPrimitive(1))
-                put("cut_reasons", buildJsonArray { repeat(totalChunks) { add(JsonPrimitive("silence")) } })
+                put("cut_reasons", buildJsonArray { plannedChunks.forEach { add(JsonPrimitive(it.cutReason)) } })
                 put("m27_control_50hz_pa", buildJsonArray { m27Ctrl.forEach { r -> add(buildJsonArray { r.forEach { add(JsonPrimitive(it)) } }) } })
-                put(
-                    "tract_control_50hz",
-                    buildJsonArray {
-                        for (t in 0 until track50.frames) {
-                            add(buildJsonArray { for (k in 0 until 19) add(JsonPrimitive(track50.m33PhysFlat[t * 33 + M33Contract.M33_TO_VTL19[k]])) })
-                        }
-                    },
-                )
+                putVisualTrackFields(track50, resolved)
                 put("articulation_model", if (resolved.usedIpa2Tract) JsonPrimitive("IPA2Tract-Lite") else JsonNull)
                 put("articulation_ms", JsonPrimitive(resolved.articulationMs))
                 put("articulation_frames_50hz", JsonPrimitive(track50.frames))
@@ -1174,8 +1232,10 @@ internal fun Route.registerVtlApiRoutes(
                         track50 = track50,
                         speakerProfile = spkProf,
                         customSpeakerEmb = customSpkEmb,
-                        chunkFrames50Hz = chunkFrames,
                         timbreAnchor = timbreAnchor,
+                        spans = resolved.spans,
+                        stepHz = resolved.stepHz,
+                        plannedChunks = plannedChunks,
                     ) { chunkIdx, pcm48k, isFinal ->
                         currentCoroutineContext().ensureActive()
                         val remaining = (totalSamples - writtenSamples).coerceAtLeast(0)
@@ -1206,11 +1266,17 @@ internal fun Route.registerVtlApiRoutes(
                             AudioPostProcessor.softLimit(gated, gain = 1.0, knee = 0.92, ceiling = 0.99)
                         }
                         val i16B64 = Base64.getEncoder().encodeToString(WavCodec.encodePcm16LeBytes(gained))
-                        val leftIsSilence = (chunkIdx == 0) ||
-                            (writtenSamples > 0 && gate48[writtenSamples - 1] <= 1e-4f && gate48[writtenSamples] <= 1e-4f)
+                        val chunkSpec = plannedChunks.getOrNull(chunkIdx)
+                        val leftIsSilence = chunkSpec?.leftIsSilence ?: (
+                            (chunkIdx == 0) ||
+                                (writtenSamples > 0 && gate48[writtenSamples - 1] <= 1e-4f && gate48[writtenSamples] <= 1e-4f)
+                            )
                         val chunkEndSmp = writtenSamples + gained.size
-                        val rightIsSilence = isFinal ||
-                            (chunkEndSmp < totalSamples && gate48[chunkEndSmp - 1] <= 1e-4f && gate48[chunkEndSmp] <= 1e-4f)
+                        val rightIsSilence = chunkSpec?.rightIsSilence ?: (
+                            isFinal ||
+                                (chunkEndSmp < totalSamples && gate48[chunkEndSmp - 1] <= 1e-4f && gate48[chunkEndSmp] <= 1e-4f)
+                            )
+                        val cutReason = chunkSpec?.cutReason ?: if (leftIsSilence) "silence" else "boundary"
                         val line = buildJsonObject {
                             put("ok", JsonPrimitive(true))
                             put("type", JsonPrimitive("chunk"))
@@ -1222,7 +1288,7 @@ internal fun Route.registerVtlApiRoutes(
                             put("overlap_left_samples", JsonPrimitive(0))
                             put("left_is_silence", JsonPrimitive(leftIsSilence))
                             put("right_is_silence", JsonPrimitive(rightIsSilence))
-                            put("cut_reason", JsonPrimitive(if (leftIsSilence) "silence" else "boundary"))
+                            put("cut_reason", JsonPrimitive(cutReason))
                             put("cache_hit", JsonPrimitive(false))
                             put("model_ms", JsonPrimitive(0.0))
                             put("pcm_i16_b64", JsonPrimitive(i16B64))

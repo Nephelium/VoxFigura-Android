@@ -336,6 +336,13 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(): WebView {
         return WebView(this).apply {
+            runCatching {
+                val pkg = WebView.getCurrentWebViewPackage()
+                Log.i(
+                    "VoxFigura",
+                    "WebView runtime=${pkg?.packageName ?: "unknown"}/${pkg?.versionName ?: "unknown"} port=${serverInfo.port}",
+                )
+            }
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -700,7 +707,14 @@ class MainActivity : ComponentActivity() {
                 it.isFile && it.name.startsWith("${cleanToken}_")
             }
             if (match == null) {
-                notifyJsExportResult(ok = false, message = "未找到临时导出文件")
+                notifyJsExportResult(
+                    ok = false,
+                    message = appLocaleState.pick(
+                        zh = "未找到临时导出文件",
+                        en = "Temporary export file not found",
+                        ja = "一時書き出しファイルが見つかりません",
+                    ),
+                )
                 return
             }
             val safeName = filename.trim().ifEmpty { "voxfigura-export.bin" }
@@ -718,7 +732,14 @@ class MainActivity : ComponentActivity() {
                 }.onFailure { err ->
                     pendingExportFile?.delete()
                     pendingExportFile = null
-                    notifyJsExportResult(ok = false, message = err.message ?: "无法打开系统文件选择器")
+                    notifyJsExportResult(
+                        ok = false,
+                        message = err.message ?: appLocaleState.pick(
+                            zh = "无法打开系统文件选择器",
+                            en = "Unable to open the system file picker",
+                            ja = "システムのファイル選択画面を開けませんでした",
+                        ),
+                    )
                 }
             }
         }

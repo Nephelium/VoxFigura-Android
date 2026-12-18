@@ -554,6 +554,10 @@ class VtlGeometryEngine(
         finalJson
     }
 
+    internal suspend fun readVisualPoseBankJson(): String = withContext(Dispatchers.IO) {
+        packManager.readBundledAssetText("acoustic/ipa-recorded-poses.json")
+    }
+
     suspend fun evalM33Phys(
         m33Phys: FloatArray,
         phoneLabel: String,
@@ -812,24 +816,46 @@ class VtlGeometryEngine(
         speaker: String = "JD2",
         track50Hz: ArticulatoryTrack50Hz,
         fps: Int = 25,
+        visualTract19_50hz: Array<FloatArray>? = null,
+        visualLarynxHeight50hz: FloatArray? = null,
+        visualManualRoot50hz: BooleanArray? = null,
     ): List<M27AnimV3Frame> = withContext(Dispatchers.Default) {
         if (track50Hz.frames <= 0) return@withContext emptyList()
         val targetFps = fps.coerceIn(1, 50)
         val durationSec = track50Hz.frames / M33Contract.CONTROL_FPS_50HZ
         val outFrames = max(1, round(durationSec * targetFps).toInt())
+        val useVisualTract = visualTract19_50hz != null && visualTract19_50hz.size == track50Hz.frames
+        val useVisualLh = visualLarynxHeight50hz != null && visualLarynxHeight50hz.size == track50Hz.frames
+        val useVisualMr = visualManualRoot50hz != null && visualManualRoot50hz.size == track50Hz.frames
         val result = ArrayList<M27AnimV3Frame>(outFrames)
         withLockedHandle(speaker, sections = 257) { handle ->
             for (k in 0 until outFrames) {
                 val tSec = k.toDouble() / targetFps.toDouble()
                 val idx50 = ((tSec * M33Contract.CONTROL_FPS_50HZ).toInt()).coerceIn(0, track50Hz.frames - 1)
                 val base = idx50 * M33Contract.M33_WIDTH
-                val tract19 = extractTract19(track50Hz.m33PhysFlat, base)
-                val larynxOffsetCm = track50Hz.m33PhysFlat[base + 19].coerceIn(-1.0f, 1.0f).toDouble()
+                val visRow = if (useVisualTract) visualTract19_50hz!![idx50] else null
+                val tract19 = if (visRow != null && visRow.size >= 19) {
+                    DoubleArray(19) { d ->
+                        visRow[d].toDouble().coerceIn(
+                            VisualTractRetargeter.TRACT19_JD2_MIN[d],
+                            VisualTractRetargeter.TRACT19_JD2_MAX[d],
+                        )
+                    }
+                } else {
+                    extractTract19(track50Hz.m33PhysFlat, base)
+                }
+                val larynxOffsetCm = if (useVisualLh) {
+                    visualLarynxHeight50hz!![idx50].coerceIn(-1.0f, 1.0f).toDouble()
+                } else {
+                    track50Hz.m33PhysFlat[base + 19].coerceIn(-1.0f, 1.0f).toDouble()
+                }
+                val manualRoot = if (useVisualMr) visualManualRoot50hz!![idx50] else false
                 val fast = NativeDspBridge.evalVtlFastContour(
                     handle = handle,
                     tract19 = tract19,
                     larynxOffsetCm = larynxOffsetCm,
                     lipWidth = 1.0,
+                    manualRoot = manualRoot,
                 )
 
                 var totalFloats = 0

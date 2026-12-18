@@ -119,6 +119,24 @@ assert.ok(
   `Unexpected unt metadata: ${JSON.stringify(untMeta)}`,
 );
 assert.ok(!histSchemes.some((s) => s.id === 'yec-en-hua' || s.id === 'beijing-2075'), 'Experimental schemes must be removed');
+const expectedHistAttributions = [
+  ['high-tang', ['unt']],
+  ['mid-tang', ['unt']],
+  ['n-song', ['unt']],
+  ['mongol', ['unt 2023']],
+  ['zhongyuan', ['unt 2021']],
+  ['onp', ['赵元任', '307587']],
+];
+for (const [schemeId, requiredTokens] of expectedHistAttributions) {
+  const meta = histSchemes.find((s) => s.id === schemeId);
+  assert.ok(meta, `Missing historical scheme metadata: ${schemeId}`);
+  for (const token of requiredTokens) {
+    assert.ok(
+      typeof meta.name === 'string' && meta.name.includes(token),
+      `Historical scheme ${schemeId} name must include "${token}", got: ${JSON.stringify(meta.name)}`,
+    );
+  }
+}
 
 // 5. Japanese, Korean, English, Spanish
 const jaEntries = await api.g2p.searchJapaneseWords('あい');

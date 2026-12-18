@@ -234,7 +234,7 @@ class CoreSynthesisPipeline(
         customSpeakerEmb: FloatArray? = null,
         onStage: ((String) -> Unit)? = null,
     ): CoreSynthesisResult = withContext(Dispatchers.Default) {
-        require(NativeDspBridge.isAvailable) { "Native DSP library is not loaded" }
+        require(NativeDspBridge.isAvailable) { "原生语音合成引擎库（Native DSP）未加载，请重新安装或重启应用" }
         require(syllables.isNotEmpty()) { "至少需要一个音节才可合成" }
 
         val tStart = System.currentTimeMillis()
@@ -627,12 +627,22 @@ class CoreSynthesisPipeline(
         if (!req.trillModulated) {
             trillSpans.addAll(req.trillSpans)
         }
+        val useCustomPose = req.poseSource in setOf("custom", "stored")
+        val hasPoseTargets = req.spans.any { it.poseTarget19 != null }
+        val customSpan200 = BooleanArray(size)
+        val visualAllowSpans = BooleanArray(req.spans.size)
 
-        for (span in req.spans) {
+        for ((spanIdx, span) in req.spans.withIndex()) {
             val a = span.startFrame.coerceIn(0, size)
             val b = span.endFrame.coerceIn(a, size)
             val role = span.phase
             val silent = role == "silence" || span.ipa == "sil"
+            val isRefAnchorSpan = useRefInpaint && span.referenceAnchor
+            val spanUsesCustom = useCustomPose && (span.poseTarget19 != null || !hasPoseTargets)
+            if (spanUsesCustom && a < b) {
+                for (k in a until b) customSpan200[k] = true
+            }
+            visualAllowSpans[spanIdx] = !silent && !spanUsesCustom && !span.locked && !span.poseProtected && !isRefAnchorSpan
             val canonSpanIpa = if (silent) "sil" else IpaPhonetics32.canonicalizeAffricateIpa(IpaPhonetics32.stripIpaToneMarks(span.ipa))
             val nfdSpanIpa = if (silent) "sil" else IpaPhonetics32.nfd(canonSpanIpa)
             val spanIgnored = if (silent) emptySet() else IpaPhonetics32.computeIgnoredDiacritics(nfdSpanIpa)
@@ -729,8 +739,6 @@ class CoreSynthesisPipeline(
         val onsetNasalPins = ArrayList<OnsetNasalPin>()
         val groupBounds = HashMap<Int, Pair<Int, Int>>()
         val phoneSpans = ArrayList<PhoneSpan>(spanGroups.size)
-
-        val useCustomPose = req.poseSource in setOf("custom", "stored")
 
         for ((gIdx, group) in spanGroups.withIndex()) {
             val gStartSec = group.first().startSample.toDouble() / 48_000.0
@@ -1365,6 +1373,9 @@ class CoreSynthesisPipeline(
             applyCreakIrregularityToSynthesis50Hz(m33Final, f0Final, voicedFinal, activeCreak, n50)
         }
 
+        // Snapshot acoustic M33 before bell/VoQS/trill overlays for decoupled visual retargeting
+        val m33PreVis50: FloatArray? = if (req.synthMode == "neural") m33Final.copyOf() else null
+
         // Raised-cosine bell overlays (tract, glottis, and caller F0 delta)
         if (req.hasSegmentEdits || !req.bellModulated) {
             applyBellOverlaysTo50Hz(m33Final, f0Final, req.spans, size, sample)
@@ -1444,12 +1455,45 @@ class CoreSynthesisPipeline(
             TrillModulator.applyTrillToM3350Hz(m33Final, n50, trillSpans, stepHz = 50.0, modulateAerodynamics50Hz = true)
         }
 
+        // Acoustic-visual decoupled anatomical retargeting for neural mode only.
+        // Never mutates `m33Final`, `f0Final`, `voicedFinal`, or `pr200Out` sent to Tract2Vox-Lite.
+        val visualOut: DecoupledVisualOutputs = if (req.synthMode == "neural" && m33PreVis50 != null) {
+            runCatching {
+                val visualPoseBank = VisualTractRetargeter.getOrLoadVisualPoseBank {
+                    vtlEngine.readVisualPoseBankJson()
+                }
+                computeDecoupledVisualOutputs(
+                    req = req,
+                    m33PreBellVoqsTrill50 = m33PreVis50,
+                    m33Final50 = m33Final,
+                    sampleIdx50 = sample,
+                    locks200 = locks200,
+                    protectedWeights200 = protectedWeights200,
+                    customSpan200 = customSpan200,
+                    visualAllowSpans = visualAllowSpans,
+                    keepRef200 = if (useRefInpaint) keepRef200 else null,
+                    manRoot200 = manRoot200,
+                    lh200 = lh200,
+                    trillSpans = if (!req.trillModulated) trillSpans else emptyList(),
+                    poseBank = visualPoseBank,
+                )
+            }.getOrElse {
+                DecoupledVisualOutputs(null, null, null, applied = false)
+            }
+        } else {
+            DecoupledVisualOutputs(null, null, null, applied = false)
+        }
+
         val artMs = System.currentTimeMillis() - t0
         return@withContext AnnotationTrajectoryResult(
             track50 = ArticulatoryTrack50Hz(n50, m33Final, f0Final, voicedFinal, phoneSpans),
             articulationMs = artMs,
             usedIpa2Tract = true,
             pressurePa200 = pr200Out,
+            visualTract19_50hz = visualOut.visualTract19_50hz,
+            visualLarynxHeight50hz = visualOut.visualLarynxHeight50hz,
+            visualManualRoot50hz = visualOut.visualManualRoot50hz,
+            visualRetargetingApplied = visualOut.applied,
         )
     }
 
@@ -1986,7 +2030,7 @@ class CoreSynthesisPipeline(
         voqsPreset: VoqsPresetId = VoqsPresetId.MODAL,
         timbreAnchor: TimbreAnchorSpec? = null,
     ): Pair<FloatArray, Int> = withContext(Dispatchers.Default) {
-        require(NativeDspBridge.isAvailable) { "Native DSP library is not loaded" }
+        require(NativeDspBridge.isAvailable) { "原生语音合成引擎库（Native DSP）未加载，请重新安装或重启应用" }
         require(track50.frames > 0) { "Control track must have > 0 frames" }
         val tract2VoxModel = requireModelFile(MODEL_TRACT2VOX)
         val morphedTrack = applyVoqsMorphIfNeeded(track50, voqsPreset)
@@ -2006,18 +2050,36 @@ class CoreSynthesisPipeline(
         speakerProfile: SpeakerProfile = SpeakerProfile.MALE_JD2,
         customSpeakerEmb: FloatArray? = null,
         voqsPreset: VoqsPresetId = VoqsPresetId.MODAL,
-        chunkFrames50Hz: Int = 100,
+        chunkFrames50Hz: Int = DEFAULT_MAX_CHUNK_FRAMES,
         timbreAnchor: TimbreAnchorSpec? = null,
+        spans: List<AnnotationSpanInput> = emptyList(),
+        stepHz: Int = 200,
+        firstChunkMaxFrames: Int? = DEFAULT_FIRST_STREAM_FRAMES,
+        plannedChunks: List<ControlChunkSpec>? = null,
         onChunk: suspend (chunkIndex: Int, pcm48k: FloatArray, isFinal: Boolean) -> Unit,
     ) = withContext(Dispatchers.Default) {
-        require(NativeDspBridge.isAvailable) { "Native DSP library is not loaded" }
+        require(NativeDspBridge.isAvailable) { "原生语音合成引擎库（Native DSP）未加载，请重新安装或重启应用" }
         require(track50.frames > 0) { "Control track must have > 0 frames" }
-        val stepFrames = chunkFrames50Hz.coerceAtLeast(10)
         val tract2VoxModel = requireModelFile(MODEL_TRACT2VOX)
         val fullTrack = applyVoqsMorphIfNeeded(track50, voqsPreset)
         val anchorPack = timbreAnchor?.let { TimbreAnchorSupport.buildM33Anchor50Hz(it) }
         val totalFrames = fullTrack.frames
-        if (totalFrames <= stepFrames) {
+        val chunks = if (!plannedChunks.isNullOrEmpty()) {
+            plannedChunks
+        } else {
+            val maxF = chunkFrames50Hz.coerceAtLeast(50)
+            val hardMaxF = max(maxF + 100, DEFAULT_HARD_MAX_FRAMES)
+            planControlChunks(
+                track50 = fullTrack,
+                spans = spans,
+                stepHz = stepHz,
+                maxFrames = maxF,
+                hardMaxFrames = hardMaxF,
+                firstChunkMaxFrames = firstChunkMaxFrames,
+                splitOnPauses = true,
+            )
+        }
+        if (chunks.size <= 1) {
             val pcm24k = runVocoderStage(tract2VoxModel, fullTrack, speakerProfile, customSpeakerEmb, anchorPack)
             onChunk(0, finishSynthesis48k(pcm24k), true)
             return@withContext
@@ -2027,14 +2089,14 @@ class CoreSynthesisPipeline(
         val samplesPerFrame48k = 960
         val xfadeSamples = 240
         var prevTail = FloatArray(0)
-        var chunkIdx = 0
-        var cursor = 0
-        while (cursor < totalFrames) {
-            val coreEnd = min(totalFrames, cursor + stepFrames)
-            val isFinal = coreEnd >= totalFrames
+        for ((chunkIdx, spec) in chunks.withIndex()) {
+            val cursor = spec.startFrame.coerceIn(0, totalFrames)
+            val coreEnd = spec.endFrame.coerceIn(cursor, totalFrames)
+            val isFinal = (chunkIdx == chunks.lastIndex) || (coreEnd >= totalFrames)
             val wStart = max(0, cursor - overlap50)
             val wEnd = min(totalFrames, coreEnd + overlap50)
             val wFrames = wEnd - wStart
+            if (wFrames <= 0) continue
 
             val subTrack = ArticulatoryTrack50Hz(
                 frames = wFrames,
@@ -2048,17 +2110,17 @@ class CoreSynthesisPipeline(
 
             val coreStartSample = (cursor - wStart) * samplesPerFrame48k
             val coreLenSamples = (coreEnd - cursor) * samplesPerFrame48k
-            val emitHeadOverlap = if (prevTail.isNotEmpty() && coreLenSamples >= xfadeSamples) {
+            val emitHeadOverlap = if (!spec.leftIsSilence && prevTail.isNotEmpty() && coreLenSamples >= xfadeSamples) {
                 for (i in 0 until xfadeSamples) {
-                    val alpha = i.toFloat() / xfadeSamples.toFloat()
+                    val alpha = i.toDouble() / xfadeSamples.toDouble()
                     sub48k[coreStartSample + i] =
-                        (1f - alpha) * prevTail[i] + alpha * sub48k[coreStartSample + i]
+                        ((1.0 - alpha) * prevTail[i].toDouble() + alpha * sub48k[coreStartSample + i].toDouble()).toFloat()
                 }
                 true
             } else {
                 false
             }
-            val nextTail = if (!isFinal && coreStartSample + coreLenSamples + xfadeSamples <= sub48k.size) {
+            val nextTail = if (!isFinal && !spec.rightIsSilence && coreStartSample + coreLenSamples + xfadeSamples <= sub48k.size) {
                 sub48k.copyOfRange(
                     coreStartSample + coreLenSamples,
                     coreStartSample + coreLenSamples + xfadeSamples,
@@ -2069,8 +2131,7 @@ class CoreSynthesisPipeline(
             val emitted = sub48k.copyOfRange(coreStartSample, coreStartSample + coreLenSamples)
             if (emitHeadOverlap) prevTail = FloatArray(0)
             prevTail = nextTail
-            onChunk(chunkIdx++, emitted, isFinal)
-            cursor = coreEnd
+            onChunk(chunkIdx, emitted, isFinal)
         }
     }
 
@@ -3847,6 +3908,554 @@ class CoreSynthesisPipeline(
 
         const val EDGE_FRAMES = 4
         const val DEFAULT_VOCODER_SEED = 20261122
+
+        const val DEFAULT_MAX_CHUNK_FRAMES = 500      // 10.0 s soft limit @ 50 Hz
+        const val DEFAULT_HARD_MAX_FRAMES = 600       // 12.0 s hard limit @ 50 Hz
+        const val DEFAULT_MIN_CHUNK_FRAMES = 150      // 3.0 s minimum chunk unless total is shorter
+        const val DEFAULT_FIRST_STREAM_FRAMES = 250   // 5.0 s target first chunk for low TTFA
+        const val MIN_TAIL_FRAMES = 50                // 1.0 s minimum trailing chunk
+        const val SILENCE_PR_PA_THRESHOLD = 1.5       // <= 1.5 Pa considered silence valley (15.0 dPa)
+        const val MIN_SILENCE_RUN_FRAMES = 4          // >= 80 ms clean pause
+
+        internal data class DecoupledVisualOutputs(
+            val visualTract19_50hz: Array<FloatArray>?,
+            val visualLarynxHeight50hz: FloatArray?,
+            val visualManualRoot50hz: BooleanArray?,
+            val applied: Boolean,
+        )
+
+        private fun featherBooleanLocksStatic(mask: BooleanArray, size: Int, rampFrames: Int = 3): DoubleArray {
+            val out = DoubleArray(size) { i -> if (i < mask.size && mask[i]) 1.0 else 0.0 }
+            for (i in 0 until size) {
+                if (out[i] <= 0.5) continue
+                for (d in 1..rampFrames) {
+                    val w = 0.5 * (1.0 + cos(PI * d.toDouble() / (rampFrames + 1).toDouble()))
+                    if (i - d >= 0) out[i - d] = max(out[i - d], w)
+                    if (i + d < size) out[i + d] = max(out[i + d], w)
+                }
+            }
+            return out
+        }
+
+        internal fun computeDecoupledVisualOutputs(
+            req: AnnotationTrajectoryRequest,
+            m33PreBellVoqsTrill50: FloatArray,
+            m33Final50: FloatArray,
+            sampleIdx50: IntArray,
+            locks200: FloatArray,
+            protectedWeights200: FloatArray,
+            customSpan200: BooleanArray,
+            visualAllowSpans: BooleanArray,
+            keepRef200: FloatArray?,
+            manRoot200: BooleanArray,
+            lh200: FloatArray,
+            trillSpans: List<TrillSpanInput>,
+            poseBank: Map<String, DoubleArray>,
+        ): DecoupledVisualOutputs {
+            if (req.synthMode != "neural" || poseBank.isEmpty()) {
+                return DecoupledVisualOutputs(null, null, null, applied = false)
+            }
+            val size = req.tractFrames19.size
+            val n50 = sampleIdx50.size
+            if (size <= 0 || n50 <= 0) {
+                return DecoupledVisualOutputs(null, null, null, applied = false)
+            }
+            val indices17 = VisualTractRetargeter.TRACT17_TO_19
+            val refPhys50 = req.referenceM33Phys50hz
+            val useRefInpaint = req.referenceInpaint && keepRef200 != null
+
+            // Blend untouched reference-inpaint frames onto a private 50 Hz base copy (never touches acoustic m33Final50)
+            val m33Base50 = m33PreBellVoqsTrill50.copyOf()
+            if (useRefInpaint && refPhys50 != null) {
+                for (t in 0 until min(n50, refPhys50.size)) {
+                    val wRef = keepRef200!![sampleIdx50[t]].coerceIn(0f, 1f)
+                    if (wRef <= 1e-4f) continue
+                    val rRow = refPhys50[t]
+                    val base = t * 33
+                    for (c in 0 until 17) {
+                        m33Base50[base + c] = (1f - wRef) * m33Base50[base + c] + wRef * rRow[c]
+                    }
+                }
+            }
+
+            // Reconstruct 200 Hz 19-dim visual base (pre-bell, pre-VoQS-HY, pre-trill) from 50 Hz acoustic trajectory
+            val visBase200 = Array(size) { DoubleArray(19) }
+            var tCur = 0
+            for (i in 0 until size) {
+                while (tCur + 1 < n50 && sampleIdx50[tCur + 1] <= i) tCur++
+                val t0 = tCur.coerceIn(0, n50 - 1)
+                val t1 = min(n50 - 1, t0 + 1)
+                val s0 = sampleIdx50[t0]
+                val s1 = sampleIdx50[t1]
+                val frac = if (t1 > t0 && s1 > s0 && i > s0) {
+                    ((i - s0).toDouble() / (s1 - s0).toDouble()).coerceIn(0.0, 1.0)
+                } else {
+                    0.0
+                }
+                val dst = visBase200[i]
+                val rawRow = req.tractFrames19[i]
+                val b0 = t0 * 33
+                val b1 = t1 * 33
+                val lockOff = i * 27
+                val protW = protectedWeights200[i].coerceIn(0f, 1f).toDouble()
+                for (k in 0 until 17) {
+                    val t19Col = indices17[k]
+                    val interpVal = (1.0 - frac) * m33Base50[b0 + k].toDouble() + frac * m33Base50[b1 + k].toDouble()
+                    val lkW = max(locks200[lockOff + k].coerceIn(0f, 1f).toDouble(), protW)
+                    val combined = if (lkW > 1e-4) {
+                        (1.0 - lkW) * interpVal + lkW * rawRow[t19Col].toDouble()
+                    } else {
+                        interpVal
+                    }
+                    dst[t19Col] = combined.coerceIn(
+                        VisualTractRetargeter.TRACT19_JD2_MIN[t19Col],
+                        VisualTractRetargeter.TRACT19_JD2_MAX[t19Col],
+                    )
+                }
+                dst[VisualTractRetargeter.IDX_TRX] = rawRow[14].toDouble().coerceIn(
+                    VisualTractRetargeter.TRACT19_JD2_MIN[14],
+                    VisualTractRetargeter.TRACT19_JD2_MAX[14],
+                )
+                dst[VisualTractRetargeter.IDX_TRY] = rawRow[15].toDouble().coerceIn(
+                    VisualTractRetargeter.TRACT19_JD2_MIN[15],
+                    VisualTractRetargeter.TRACT19_JD2_MAX[15],
+                )
+            }
+            val visOrig200 = if (useRefInpaint) Array(size) { visBase200[it].copyOf() } else null
+
+            val freeMask19 = Array(size) { DoubleArray(19) { 1.0 } }
+            val hasProtected = protectedWeights200.any { it > 1e-6f }
+            val customW = if (customSpan200.any { it }) featherBooleanLocksStatic(customSpan200, size, rampFrames = 3) else null
+            for (i in 0 until size) {
+                val fm = freeMask19[i]
+                val lockOff = i * 27
+                for (k in 0 until 17) {
+                    val t19Col = indices17[k]
+                    fm[t19Col] *= (1.0 - locks200[lockOff + k].coerceIn(0f, 1f).toDouble())
+                }
+                var scale = 1.0
+                if (hasProtected) scale *= (1.0 - protectedWeights200[i].coerceIn(0f, 1f).toDouble())
+                if (customW != null) scale *= (1.0 - customW[i].coerceIn(0.0, 1.0))
+                if (useRefInpaint) scale *= (1.0 - keepRef200!![i].coerceIn(0f, 1f).toDouble())
+                if (scale < 1.0) {
+                    for (d in 0 until 19) fm[d] *= scale
+                }
+            }
+
+            val bellOverlays = ArrayList<VisualBellOverlay>()
+            val bellRoot200 = BooleanArray(size)
+            if (req.hasSegmentEdits || !req.bellModulated) {
+                for (sp in req.spans) {
+                    val a = sp.startFrame.coerceIn(0, size)
+                    val b = sp.endFrame.coerceIn(a, size)
+                    if (b <= a) continue
+                    val hasBell = sp.m27Target.isNotEmpty() || sp.m27Delta.isNotEmpty() ||
+                        sp.t19Target.isNotEmpty() || sp.t19Delta.isNotEmpty()
+                    if (!hasBell) continue
+                    bellOverlays.add(
+                        VisualBellOverlay(
+                            startFrame = a,
+                            endFrame = b,
+                            targetU = sp.targetU.toDouble(),
+                            m27Target = sp.m27Target,
+                            m27Delta = sp.m27Delta,
+                            t19Target = sp.t19Target,
+                            t19Delta = sp.t19Delta,
+                        ),
+                    )
+                    if (14 in sp.t19Target || 15 in sp.t19Target || 14 in sp.t19Delta || 15 in sp.t19Delta) {
+                        for (k in a until b) bellRoot200[k] = true
+                    }
+                }
+            }
+
+            val voqsHy50 = req.voqsHyDelta50hz
+            val voqsHy200: DoubleArray? = if (voqsHy50 != null && voqsHy50.any { abs(it) > 1e-4f }) {
+                val lenV = min(n50, voqsHy50.size)
+                var cur = 0
+                DoubleArray(size) { i ->
+                    if (req.pressurePa[i] <= 0f) {
+                        0.0
+                    } else {
+                        while (cur + 1 < lenV && sampleIdx50[cur + 1] <= i) cur++
+                        val t0 = cur.coerceIn(0, lenV - 1)
+                        val t1 = min(lenV - 1, t0 + 1)
+                        val s0 = sampleIdx50[t0]
+                        val s1 = sampleIdx50[t1]
+                        val frac = if (t1 > t0 && s1 > s0 && i > s0) {
+                            ((i - s0).toDouble() / (s1 - s0).toDouble()).coerceIn(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                        (1.0 - frac) * voqsHy50[t0].toDouble() + frac * voqsHy50[t1].toDouble()
+                    }
+                }
+            } else {
+                null
+            }
+
+            val retargeted = VisualTractRetargeter.retargetVisualTract200Hz(
+                baseTract19_200 = visBase200,
+                spans = req.spans,
+                poseBank = poseBank,
+                freeMask19_200 = freeMask19,
+                allowSpanFlags = visualAllowSpans,
+                bellOverlays = bellOverlays.ifEmpty { null },
+                voqsHyDelta200 = voqsHy200,
+                trillSpans = trillSpans.ifEmpty { null },
+                stepHz = req.stepHz,
+            )
+            val vis200 = retargeted.visualTract19_200hz
+            if (useRefInpaint && visOrig200 != null) {
+                for (i in 0 until size) {
+                    val wRef = keepRef200!![i].coerceIn(0f, 1f).toDouble()
+                    if (wRef <= 1e-6) continue
+                    val dst = vis200[i]
+                    val orig = visOrig200[i]
+                    for (d in 0 until 19) {
+                        dst[d] = dst[d] * (1.0 - wRef) + orig[d] * wRef
+                    }
+                }
+            }
+
+            val visT19_50 = VisualTractRetargeter.downsampleVisualTract200To50(vis200, sampleIdx50)
+            val visLh50 = FloatArray(n50) { t ->
+                val lhIn = lh200[sampleIdx50[t]].coerceIn(-1f, 1f)
+                if (abs(lhIn) > 1e-4f) lhIn else m33Final50[t * 33 + 19]
+            }
+            val visMr50 = BooleanArray(n50) { t ->
+                val s = sampleIdx50[t]
+                manRoot200[s] || bellRoot200[s]
+            }
+            if (useRefInpaint && refPhys50 != null) {
+                for (t in 0 until min(n50, refPhys50.size)) {
+                    if (keepRef200!![sampleIdx50[t]] >= 0.99f) {
+                        visT19_50[t][14] = refPhys50[t][17].toDouble()
+                            .coerceIn(VisualTractRetargeter.TRACT19_JD2_MIN[14], VisualTractRetargeter.TRACT19_JD2_MAX[14])
+                            .toFloat()
+                        visT19_50[t][15] = refPhys50[t][18].toDouble()
+                            .coerceIn(VisualTractRetargeter.TRACT19_JD2_MIN[15], VisualTractRetargeter.TRACT19_JD2_MAX[15])
+                            .toFloat()
+                        visMr50[t] = true
+                    }
+                }
+            }
+            return DecoupledVisualOutputs(
+                visualTract19_50hz = visT19_50,
+                visualLarynxHeight50hz = visLh50,
+                visualManualRoot50hz = visMr50,
+                applied = retargeted.applied,
+            )
+        }
+
+        /**
+         * Acoustic-aware <=10s control-track chunk planner aligned 1:1 with upstream
+         * `engine/chunked_synthesis.py::plan_control_chunks`.
+         *
+         * Priority cascade:
+         *  1a. Explicit `sil` spans (`silence_span`)
+         *  1b. Subglottal pressure silence valleys `PR <= 1.5 Pa` >= 80 ms (`pressure_silence`)
+         *  2. Stop `closure` spans in `[winLo, winHi]`, falling back to `[wideLo, winLo)` (`stop_closure`)
+         *  3. Phone/syllable boundaries in `[winLo, winHi]`, falling back to `[wideLo, winLo)` (`phone_boundary`)
+         *  4. Lowest combined tract-velocity + pressure frame in `[winLo, winHi]` (`low_velocity`)
+         */
+        fun planControlChunks(
+            track50: ArticulatoryTrack50Hz,
+            spans: List<AnnotationSpanInput> = emptyList(),
+            stepHz: Int = 200,
+            maxFrames: Int = DEFAULT_MAX_CHUNK_FRAMES,
+            hardMaxFrames: Int = DEFAULT_HARD_MAX_FRAMES,
+            minFrames: Int = DEFAULT_MIN_CHUNK_FRAMES,
+            firstChunkMaxFrames: Int? = null,
+            splitOnPauses: Boolean = true,
+        ): List<ControlChunkSpec> {
+            val nFrames = track50.frames
+            if (nFrames <= 0) return emptyList()
+
+            val firstLimit = if (firstChunkMaxFrames != null && firstChunkMaxFrames > 0) {
+                min(maxFrames, firstChunkMaxFrames)
+            } else {
+                maxFrames
+            }
+            if (nFrames <= minFrames || (!splitOnPauses && nFrames <= firstLimit)) {
+                return listOf(ControlChunkSpec(0, 0, nFrames, leftIsSilence = true, rightIsSilence = true, cutReason = "whole"))
+            }
+
+            val m33 = track50.m33PhysFlat
+            val prPa = DoubleArray(nFrames) { t -> m33[t * 33 + 20].toDouble() }
+            val tractVel = DoubleArray(nFrames)
+            if (nFrames > 1) {
+                for (t in 1 until nFrames) {
+                    var sumDiff = 0.0
+                    val curOff = t * 33
+                    val prevOff = (t - 1) * 33
+                    for (d in 0 until 17) {
+                        sumDiff += abs(m33[curOff + d].toDouble() - m33[prevOff + d].toDouble())
+                    }
+                    tractVel[t] = sumDiff / 17.0
+                }
+                tractVel[0] = tractVel[1]
+            }
+            val energyScore = DoubleArray(nFrames) { t ->
+                val normPr = (prPa[t] / 800.0).coerceIn(0.0, 1.5)
+                tractVel[t] + 0.35 * normPr
+            }
+
+            // Extract 50 Hz silence spans, stop closures, and phone boundaries
+            val silSpans = ArrayList<Pair<Int, Int>>()
+            val closureSpans = ArrayList<Pair<Int, Int>>()
+            val boundarySet = HashSet<Int>()
+            val scale = 50.0 / max(1, stepHz).toDouble()
+            for (sp in spans) {
+                if (sp.endFrame <= sp.startFrame) continue
+                val a = round(sp.startFrame * scale).toInt().coerceIn(0, nFrames)
+                val b = round(sp.endFrame * scale).toInt().coerceIn(a, nFrames)
+                if (b <= a) continue
+                val ph = sp.phase
+                val ipaLow = sp.ipa.trim().lowercase()
+                if (ph == "silence" || ipaLow in setOf("sil", "sp", "pau", "")) {
+                    silSpans.add(a to b)
+                } else if (ph == "closure") {
+                    closureSpans.add(a to b)
+                }
+                boundarySet.add(a)
+                boundarySet.add(b)
+            }
+            val boundaries = boundarySet.sorted()
+
+            // Find pressure silence runs (PR <= 1.5 Pa for >= 4 frames / 80 ms)
+            val prSilRuns = ArrayList<Pair<Int, Int>>()
+            var runStart = -1
+            for (t in 0..nFrames) {
+                val isSil = t < nFrames && prPa[t] <= SILENCE_PR_PA_THRESHOLD
+                if (isSil) {
+                    if (runStart < 0) runStart = t
+                } else if (runStart >= 0) {
+                    if (t - runStart >= MIN_SILENCE_RUN_FRAMES) {
+                        prSilRuns.add(runStart to t)
+                    }
+                    runStart = -1
+                }
+            }
+
+            val chunks = ArrayList<ControlChunkSpec>()
+            var pos = 0
+            var prevIsSil = true
+
+            while (pos < nFrames) {
+                val rem = nFrames - pos
+                val isFirst = chunks.isEmpty()
+                val targetMax = if (isFirst) firstLimit else maxFrames
+                val targetHard = if (isFirst && firstChunkMaxFrames != null && firstChunkMaxFrames > 0) {
+                    min(hardMaxFrames, firstLimit + 50)
+                } else {
+                    hardMaxFrames
+                }
+                val targetMin = min(minFrames, max(50, targetMax / 2))
+
+                if (rem <= targetMax) {
+                    if (!splitOnPauses || rem < targetMin + MIN_TAIL_FRAMES) {
+                        chunks.add(
+                            ControlChunkSpec(
+                                index = chunks.size,
+                                startFrame = pos,
+                                endFrame = nFrames,
+                                leftIsSilence = prevIsSil,
+                                rightIsSilence = true,
+                                cutReason = if (chunks.isEmpty()) "whole" else "tail",
+                            ),
+                        )
+                        break
+                    }
+                    val winLo = pos + targetMin
+                    val winHi = nFrames - MIN_TAIL_FRAMES
+                    var pauseCut: Pair<Int, String>? = null
+                    var bestLen = 0
+                    for ((a, b) in silSpans) {
+                        val mid = (a + b) / 2
+                        val len = b - a
+                        if (mid in winLo..winHi && len >= MIN_SILENCE_RUN_FRAMES && len > bestLen) {
+                            bestLen = len
+                            pauseCut = mid to "silence_span"
+                        }
+                    }
+                    if (pauseCut == null) {
+                        for ((a, b) in prSilRuns) {
+                            val mid = (a + b) / 2
+                            val len = b - a
+                            if (mid in winLo..winHi && len > bestLen) {
+                                bestLen = len
+                                pauseCut = mid to "pressure_silence"
+                            }
+                        }
+                    }
+                    if (pauseCut == null) {
+                        chunks.add(
+                            ControlChunkSpec(
+                                index = chunks.size,
+                                startFrame = pos,
+                                endFrame = nFrames,
+                                leftIsSilence = prevIsSil,
+                                rightIsSilence = true,
+                                cutReason = if (chunks.isEmpty()) "whole" else "tail",
+                            ),
+                        )
+                        break
+                    }
+                    val (cut, reason) = pauseCut
+                    chunks.add(ControlChunkSpec(chunks.size, pos, cut, prevIsSil, rightIsSilence = true, cutReason = reason))
+                    pos = cut
+                    prevIsSil = true
+                    continue
+                }
+
+                var winLo = pos + max(targetMin, (targetMax * 0.60).toInt())
+                var winHi = min(nFrames - MIN_TAIL_FRAMES, pos + targetMax)
+                if (winHi <= winLo) {
+                    winLo = pos + max(MIN_TAIL_FRAMES, targetMax / 2)
+                    winHi = min(nFrames - MIN_TAIL_FRAMES, pos + targetMax)
+                }
+                if (winHi <= pos + MIN_TAIL_FRAMES) {
+                    chunks.add(ControlChunkSpec(chunks.size, pos, nFrames, prevIsSil, rightIsSilence = true, cutReason = "tail"))
+                    break
+                }
+
+                val pref = pos + (targetMax * 0.85).toInt()
+                val wideLo = pos + targetMin
+                var chosenCut: Int? = null
+                var chosenSil = false
+                var chosenReason = "hard_limit"
+
+                // Priority 1a: explicit sil span inside [wideLo, winHi]
+                var bestSilScore = Double.NEGATIVE_INFINITY
+                for ((a, b) in silSpans) {
+                    val mid = (a + b) / 2
+                    val len = b - a
+                    if (mid in wideLo..winHi && len >= 2) {
+                        val score = len * 4.0 - abs(mid - pref) * 0.15
+                        if (score > bestSilScore) {
+                            bestSilScore = score
+                            chosenCut = mid
+                            chosenSil = true
+                            chosenReason = "silence_span"
+                        }
+                    }
+                }
+
+                // Priority 1b: PR <= 1.5 Pa silence run inside [wideLo, winHi]
+                if (chosenCut == null) {
+                    var bestPrScore = Double.NEGATIVE_INFINITY
+                    for ((a, b) in prSilRuns) {
+                        val mid = (a + b) / 2
+                        val len = b - a
+                        if (mid in wideLo..winHi) {
+                            val score = len * 4.0 - abs(mid - pref) * 0.15
+                            if (score > bestPrScore) {
+                                bestPrScore = score
+                                chosenCut = mid
+                                chosenSil = true
+                                chosenReason = "pressure_silence"
+                            }
+                        }
+                    }
+                }
+
+                // Absorb remaining if <= targetHard and no clean silence exists
+                if (chosenCut == null && rem <= targetHard) {
+                    chunks.add(ControlChunkSpec(chunks.size, pos, nFrames, prevIsSil, rightIsSilence = true, cutReason = "tail"))
+                    break
+                }
+
+                // Priority 2: stop closure in [winLo, winHi], falling back to [wideLo, winLo)
+                if (chosenCut == null) {
+                    var bestCost = Double.POSITIVE_INFINITY
+                    for ((a, b) in closureSpans) {
+                        val mid = (a + b) / 2
+                        if (mid in winLo..winHi) {
+                            val cost = energyScore[mid] + abs(mid - pref) * 0.001
+                            if (cost < bestCost) {
+                                bestCost = cost
+                                chosenCut = mid
+                            }
+                        }
+                    }
+                    if (chosenCut != null) {
+                        chosenSil = prPa[chosenCut] <= SILENCE_PR_PA_THRESHOLD
+                        chosenReason = "stop_closure"
+                    } else {
+                        var bestWideCost = Double.POSITIVE_INFINITY
+                        for ((a, b) in closureSpans) {
+                            val mid = (a + b) / 2
+                            if (mid in wideLo until winLo) {
+                                val cost = energyScore[mid] + (winLo - mid) * 0.002
+                                if (cost < bestWideCost) {
+                                    bestWideCost = cost
+                                    chosenCut = mid
+                                }
+                            }
+                        }
+                        if (chosenCut != null) {
+                            chosenSil = prPa[chosenCut] <= SILENCE_PR_PA_THRESHOLD
+                            chosenReason = "stop_closure"
+                        }
+                    }
+                }
+
+                // Priority 3: phone/syllable boundary in [winLo, winHi], falling back to [wideLo, winLo)
+                if (chosenCut == null) {
+                    var bestCost = Double.POSITIVE_INFINITY
+                    for (c in boundaries) {
+                        if (c in winLo..winHi) {
+                            val cost = energyScore[c] + abs(c - pref) * 0.001
+                            if (cost < bestCost) {
+                                bestCost = cost
+                                chosenCut = c
+                            }
+                        }
+                    }
+                    if (chosenCut != null) {
+                        chosenSil = prPa[chosenCut] <= SILENCE_PR_PA_THRESHOLD
+                        chosenReason = "phone_boundary"
+                    } else {
+                        var bestWideCost = Double.POSITIVE_INFINITY
+                        for (c in boundaries) {
+                            if (c in wideLo until winLo) {
+                                val cost = energyScore[c] + (winLo - c) * 0.002
+                                if (cost < bestWideCost) {
+                                    bestWideCost = cost
+                                    chosenCut = c
+                                }
+                            }
+                        }
+                        if (chosenCut != null) {
+                            chosenSil = prPa[chosenCut] <= SILENCE_PR_PA_THRESHOLD
+                            chosenReason = "phone_boundary"
+                        }
+                    }
+                }
+
+                // Priority 4: lowest tract velocity + pressure frame in [winLo, winHi]
+                if (chosenCut == null) {
+                    var bestIdx = winLo
+                    var bestScore = energyScore[winLo]
+                    for (c in (winLo + 1)..winHi) {
+                        if (energyScore[c] < bestScore) {
+                            bestScore = energyScore[c]
+                            bestIdx = c
+                        }
+                    }
+                    chosenCut = bestIdx
+                    chosenSil = prPa[chosenCut] <= SILENCE_PR_PA_THRESHOLD
+                    chosenReason = "low_velocity"
+                }
+
+                chunks.add(ControlChunkSpec(chunks.size, pos, chosenCut, prevIsSil, chosenSil, chosenReason))
+                pos = chosenCut
+                prevIsSil = chosenSil
+            }
+
+            return chunks
+        }
 
         const val LANG_ZH = 1
         const val LANG_EN = 2

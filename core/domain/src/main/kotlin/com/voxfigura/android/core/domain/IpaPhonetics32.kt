@@ -718,7 +718,7 @@ object IpaPhonetics32 {
         return base + extra
     }
 
-    private data class IpaClassInfo(
+    data class IpaClassInfo(
         val kind: String,
         val primaryPlace: String,
         val manner: String,
@@ -733,7 +733,14 @@ object IpaPhonetics32 {
         val isNonPulmonic: Boolean,
     )
 
-    private fun classifyIpaForDiacritics(baseSym: String): IpaClassInfo {
+    fun validateIpaDiacriticsBase(sym: String): Pair<String, Set<Char>> {
+        val s = canonicalizeIpaInput(canonicalizeAffricateIpa(sym))
+        val base = stripIpaDiacritics(s)
+        val ignored = computeIgnoredDiacritics(sym)
+        return base to ignored
+    }
+
+    fun classifyIpaForDiacritics(baseSym: String): IpaClassInfo {
         val b = baseSym.trim()
         if (b.isEmpty() || b == "sil" || b == "sp" || b == "pau") {
             return IpaClassInfo("sil", "none", "sil", false, false, false, false, false, false, false, false, false)

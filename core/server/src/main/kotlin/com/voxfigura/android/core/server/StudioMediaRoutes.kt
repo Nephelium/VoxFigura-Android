@@ -46,16 +46,16 @@ internal class StudioMediaJobManager(
         const val MAX_ACTIVE_MOVIE_JOBS = 1
         const val MAX_ACTIVE_CARD_JOBS = 1
         const val MAX_ACTIVE_AUDIO_JOBS = 2
-        const val MAX_MOVIE_FRAMES = 36_000
+        const val MAX_MOVIE_FRAMES = 54_000
         const val MAX_MOVIE_BATCH_BYTES = 48L * 1024L * 1024L
-        const val MAX_MOVIE_TOTAL_BYTES = 1024L * 1024L * 1024L
+        const val MAX_MOVIE_TOTAL_BYTES = 2L * 1024L * 1024L * 1024L
         const val MAX_MOVIE_AUDIO_WAV_BYTES = 256L * 1024L * 1024L
         const val MAX_CARD_FRAMES = 450
         const val MAX_CARD_BATCH_BYTES = 64L * 1024L * 1024L
         const val MAX_CARD_TOTAL_BYTES = 256L * 1024L * 1024L
         const val MAX_CARD_OUTPUT_BYTES = 120L * 1024L * 1024L
-        const val JOB_IDLE_TTL_MS = 180_000L
-        const val JOB_MAX_LIFETIME_MS = 30L * 60L * 1000L
+        const val JOB_IDLE_TTL_MS = 300_000L
+        const val JOB_MAX_LIFETIME_MS = 60L * 60L * 1000L
     }
 
     data class BatchReceipt(val count: Int, val digest: String)

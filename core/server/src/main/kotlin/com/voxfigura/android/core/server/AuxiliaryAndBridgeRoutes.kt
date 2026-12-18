@@ -220,6 +220,12 @@ internal fun Route.registerAuxiliaryAndBridgeRoutes(
         ServerSecurityGuard.respondJsonString(call, """{"ok":true}""")
     }
 
+    // Android exports via system SAF (ACTION_CREATE_DOCUMENT); return empty downloadsDir to avoid 404 noise.
+    get("/api/system/downloads-dir") {
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        ServerSecurityGuard.respondJsonString(call, """{"ok":true,"downloadsDir":""}""")
+    }
+
     post("/api/explore/fetch-url") {
         ServerSecurityGuard.readLimitedBodyBytes(call, 32L * 1024L) ?: return@post
         ServerSecurityGuard.respondJsonString(

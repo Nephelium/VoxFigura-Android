@@ -842,7 +842,7 @@
 
   function hasOpenTimelineDismissiblePopover() {
     return Boolean(document.querySelector(
-      '.rt-phone-popover, .rt-phone-ctx, .rt-reading-menu, #vcSelectMenu, .rm-dict-popover, .rm-syntax-popover, .send-audio-popover, .look-menu, .lang-menu, .help-menu, .equalize-popover, .phoneme-batch-popover'
+      '.rt-phone-popover, .rt-phone-ctx, .rt-reading-menu, #vcSelectMenu, .rm-dict-popover, .rm-syntax-popover, .send-audio-popover, .look-menu, .lang-menu, .help-menu, .equalize-popover, .rm-pbatch-popover'
     ));
   }
 
@@ -3003,7 +3003,7 @@
     document.addEventListener('focusin', function (e) {
       var inp = e.target;
       if (!inp || !inp.closest || !document.documentElement.classList.contains('vf-android-phone')) return;
-      if (!inp.closest('.rt-phone-popover, .phoneme-batch-popover, .equalize-popover, .voice-popup')) return;
+      if (!inp.closest('.rt-phone-popover, .rm-pbatch-popover, .equalize-popover, .voice-popup')) return;
       window.setTimeout(function () {
         if (inp.isConnected && document.activeElement === inp && typeof inp.scrollIntoView === 'function') {
           try { inp.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_e) {}
@@ -3065,7 +3065,7 @@
     var SEL_CLOSE_BTN = 'button[aria-label*="关闭"], button[title*="关闭"], button[aria-label*="Close" i], button[title*="Close" i], button[aria-label*="閉じる"], button[title*="閉じる"]';
     // 3. Context menus & popovers (innermost menus first, avoid leaking Escape to Settings/AI Drawer)
     var popover = document.querySelector('#vcSelectMenu')
-      || document.querySelector('.phoneme-batch-popover, .equalize-popover')
+      || document.querySelector('.rm-pbatch-popover, .equalize-popover')
       || document.querySelector('.send-audio-popover, .ss-clip-ctx-menu, .rt-phone-ctx, .rt-phone-popover, .voice-popup, .phonation-popup, .dict-popover, .roll-more-popover, .rm-dict-popover, .rm-syntax-popover, #tgReadingMenu, .rt-reading-menu, .er-sel-popover, .er-ctx-menu');
     if (popover) {
       var pClose = popover.querySelector(SEL_CLOSE_BTN);
@@ -3102,6 +3102,14 @@
     var modalMasks = document.querySelectorAll('dialog[open], .export-modal-mask, .mx-prep-backdrop, .mg-backdrop, .vc-upd-mask, .vc-ann-mask, .vc-tour-root, .kf-popover, .pd-import-modal, .ap-modal-card, .midi-modal-card, .batch-fill-card, .missing-ipa-modal-card, .rm-reconstruct-dialog, .style-lab-float');
     var modalMask = modalMasks.length ? modalMasks[modalMasks.length - 1] : null;
     if (modalMask) {
+      var sendProgCard = modalMask.querySelector('.arranger-send-progress-card');
+      if (sendProgCard) {
+        var sendCancelBtn = sendProgCard.querySelector('.send-prog-foot button');
+        if (sendCancelBtn && !sendCancelBtn.disabled) {
+          sendCancelBtn.click();
+        }
+        return 'handled';
+      }
       var mClose = modalMask.querySelector(SEL_CLOSE_BTN + ', .vc-tour-icon-close');
       if (mClose) {
         mClose.click();
@@ -3275,7 +3283,7 @@
 
   var lastKeepScreenOn = false;
   function syncExportWakeLock() {
-    var exporting = Boolean(document.querySelector('.movie-export .movie-progress, .phonetic-card-studio .export-progress-track'));
+    var exporting = Boolean(document.querySelector('.movie-export .movie-progress, .phonetic-card-studio .export-progress-track, .arranger-send-progress-card'));
     if (exporting === lastKeepScreenOn) return;
     lastKeepScreenOn = exporting;
     if (window.VoxFiguraAndroid && typeof window.VoxFiguraAndroid.setKeepScreenOn === 'function') {

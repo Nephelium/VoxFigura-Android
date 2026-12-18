@@ -657,4 +657,100 @@ class VtlAndSynthesisHelpersTest {
         tailMean /= 2400.0
         assertTrue("Expected DC offset suppressed near 0, got $tailMean", abs(tailMean) < 0.02)
     }
+
+    @Test
+    fun `planControlChunks respects pauses stop closures phone boundaries wide fallback and caps`() {
+        fun makeTrack(nFrames: Int, pauseRanges: List<IntRange> = emptyList()): com.voxfigura.android.core.domain.ArticulatoryTrack50Hz {
+            val flat = FloatArray(nFrames * 33)
+            val f0 = FloatArray(nFrames) { 150f }
+            val voiced = FloatArray(nFrames) { 1f }
+            for (t in 0 until nFrames) {
+                val base = t * 33
+                System.arraycopy(M33Contract.M33_NEUTRAL, 0, flat, base, 33)
+                flat[base + 20] = 750f // 750 Pa
+                flat[base + 25] = 0.85f // RA
+            }
+            for (r in pauseRanges) {
+                for (t in r) {
+                    if (t in 0 until nFrames) {
+                        flat[t * 33 + 20] = 0f
+                        flat[t * 33 + 25] = 0f
+                        voiced[t] = 0f
+                    }
+                }
+            }
+            return com.voxfigura.android.core.domain.ArticulatoryTrack50Hz(nFrames, flat, f0, voiced)
+        }
+
+        // Case A: 14s utterance with 300 ms pressure silence pause at frames 300..314
+        val chunksA = CoreSynthesisPipeline.planControlChunks(
+            track50 = makeTrack(700, pauseRanges = listOf(300 until 315)),
+            maxFrames = 500,
+        )
+        assertEquals(2, chunksA.size)
+        assertEquals("pressure_silence", chunksA[0].cutReason)
+        assertTrue("Expected cut in 300..315, got ${chunksA[0].endFrame}", chunksA[0].endFrame in 300..315)
+        assertTrue(chunksA[0].rightIsSilence)
+        assertTrue(chunksA[1].leftIsSilence)
+        assertEquals(700, chunksA.last().endFrame)
+
+        // Case B: 22s continuous utterance with stop closure around frame 420 (200 Hz: 1660..1700)
+        val spansB = listOf(
+            AnnotationSpanInput(0, 1660, 0, 1660 * 240, "a", "normal"),
+            AnnotationSpanInput(1660, 1700, 1660 * 240, 1700 * 240, "p", "closure"),
+            AnnotationSpanInput(1700, 4400, 1700 * 240, 4400 * 240, "a", "normal"),
+        )
+        val chunksB = CoreSynthesisPipeline.planControlChunks(
+            track50 = makeTrack(1100),
+            spans = spansB,
+            stepHz = 200,
+            maxFrames = 500,
+        )
+        assertTrue("Expected >= 3 chunks, got ${chunksB.size}", chunksB.size >= 3)
+        assertEquals("stop_closure", chunksB[0].cutReason)
+        assertTrue("Expected cut near 420, got ${chunksB[0].endFrame}", chunksB[0].endFrame in 415..425)
+        for (ch in chunksB) assertTrue("Chunk exceeded hard cap 600: ${ch.numFrames}", ch.numFrames <= 600)
+        assertEquals(1100, chunksB.last().endFrame)
+
+        // Case C: Streaming mode caps first chunk <= 5s (250 frames)
+        val chunksStream = CoreSynthesisPipeline.planControlChunks(
+            track50 = makeTrack(1100),
+            maxFrames = 500,
+            firstChunkMaxFrames = 250,
+        )
+        assertTrue("First streaming chunk too long: ${chunksStream[0].numFrames}", chunksStream[0].numFrames <= 260)
+
+        // Case D: 13s singing phrase ending with an 8s sustained final vowel after stop closure at 4.8s (frame 240)
+        // Must fall back to [wideLo=150, winLo=300) and split cleanly at stop closure rather than mid-vowel low_velocity.
+        val spansD = listOf(
+            AnnotationSpanInput(0, 944, 0, 944 * 240, "a", "normal"),
+            AnnotationSpanInput(944, 976, 944 * 240, 976 * 240, "q", "closure"),
+            AnnotationSpanInput(976, 2600, 976 * 240, 2600 * 240, "ɑ", "normal"),
+        )
+        val chunksD = CoreSynthesisPipeline.planControlChunks(
+            track50 = makeTrack(650),
+            spans = spansD,
+            stepHz = 200,
+            maxFrames = 500,
+        )
+        assertEquals(2, chunksD.size)
+        assertEquals("stop_closure", chunksD[0].cutReason)
+        assertTrue("Expected fallback cut in 236..244, got ${chunksD[0].endFrame}", chunksD[0].endFrame in 236..244)
+        assertEquals(650, chunksD.last().endFrame)
+
+        // Case E: Priority 3 phone_boundary [wideLo, winLo) fallback avoids slicing sustained vowel mid-note
+        val spansE = listOf(
+            AnnotationSpanInput(0, 960, 0, 960 * 240, "m", "normal"),
+            AnnotationSpanInput(960, 2600, 960 * 240, 2600 * 240, "ɑ", "normal"),
+        )
+        val chunksE = CoreSynthesisPipeline.planControlChunks(
+            track50 = makeTrack(650),
+            spans = spansE,
+            stepHz = 200,
+            maxFrames = 500,
+        )
+        assertEquals(2, chunksE.size)
+        assertEquals("phone_boundary", chunksE[0].cutReason)
+        assertEquals(240, chunksE[0].endFrame)
+    }
 }
