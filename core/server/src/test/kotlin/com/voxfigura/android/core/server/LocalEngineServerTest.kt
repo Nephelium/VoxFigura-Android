@@ -52,8 +52,9 @@ class LocalEngineServerTest {
         val stagedRoot = locateVoxfiguraAssetsRoot()
         hasStagedAssets = stagedRoot != null
         val assetsRoot = stagedRoot ?: File(tempCacheDir, "fake-assets").apply {
-            File(this, "web").mkdirs()
+            File(this, "web/examples").mkdirs()
             File(this, "web/index.html").writeText("<!doctype html><html><head></head><body></body></html>", Charsets.UTF_8)
+            File(this, "web/examples/demo.vcproj").writeText("""{"version":1,"title":"demo"}""", Charsets.UTF_8)
         }
         server = LocalEngineServer(
             LocalEngineServices(
@@ -615,10 +616,24 @@ class LocalEngineServerTest {
         assertEquals(200, locResp.status)
         assertTrue(json.parseToJsonElement(locResp.text()).jsonObject["ok"]!!.jsonPrimitive.boolean)
 
-        for (catalogPath in listOf("/data/ipa-plus-catalog.charts.en.json", "/data/ipa-plus-catalog.ja.json")) {
-            val catResp = request("GET", catalogPath)
-            assertEquals("Expected 200 on $catalogPath", 200, catResp.status)
-            assertTrue("Expected non-empty JSON on $catalogPath", catResp.body.size > 1000)
+        assertTrue(
+            "Expected .vcproj MIME to be application/json",
+            mimeForPath("examples/bishangguan.vcproj").toString().startsWith("application/json"),
+        )
+        if (hasStagedAssets) {
+            for (catalogPath in listOf("/data/ipa-plus-catalog.charts.en.json", "/data/ipa-plus-catalog.ja.json")) {
+                val catResp = request("GET", catalogPath)
+                assertEquals("Expected 200 on $catalogPath", 200, catResp.status)
+                assertTrue("Expected non-empty JSON on $catalogPath", catResp.body.size > 1000)
+            }
+            val projResp = request("GET", "/examples/bishangguan.vcproj")
+            assertEquals(200, projResp.status)
+            assertTrue(projResp.header("Content-Type").orEmpty().startsWith("application/json"))
+            assertTrue(projResp.body.size > 1000)
+        } else {
+            val demoProjResp = request("GET", "/examples/demo.vcproj")
+            assertEquals(200, demoProjResp.status)
+            assertTrue(demoProjResp.header("Content-Type").orEmpty().startsWith("application/json"))
         }
     }
 }
