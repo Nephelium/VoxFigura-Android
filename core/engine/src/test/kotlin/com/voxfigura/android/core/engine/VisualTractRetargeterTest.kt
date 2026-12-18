@@ -555,8 +555,8 @@ class VisualTractRetargeterTest {
             trillSpans = emptyList(),
             poseBank = bank,
         )
-        // Matches upstream Python exact accel-guarded value (0.5532) on short 200 ms span following [ŋ]
-        assertEquals(0.5532f, bellTargetOut.visualTract19_50hz!![aMid50][7], 0.01f)
+        // With bell_protect_mask shielding user bell targets from accel-guard attenuation, [a] reaches ~0.90 WYSIWYG.
+        assertEquals(0.90f, bellTargetOut.visualTract19_50hz!![aMid50][7], 0.08f)
 
         // Upstream parity case (`test_visual_tract_retarget.py:295`): 300 ms [a] with target_params={"VO": 0.90}
         val nSingle = 60
@@ -595,6 +595,87 @@ class VisualTractRetargeterTest {
             "Expected bell target_params VO > 0.78 at peak, got ${singleTargetOut.visualTract19_50hz!![7][7]}",
             singleTargetOut.visualTract19_50hz!![7][7] > 0.78f,
         )
+    }
+
+    @Test
+    fun `overlapping bell targets override without double offset and locked ref frames keep VoQS HY`() {
+        val bank = loadBundledVisualPoseBank()
+        val base200 = Array(80) { neutralTract19Double() }
+        val spans = listOf(AnnotationSpanInput(0, 80, 0, 80 * 240, "a", "normal"))
+        val overlays = listOf(
+            VisualBellOverlay(10, 70, 0.5, m27Target = mapOf(7 to 0.25f)),
+            VisualBellOverlay(10, 70, 0.5, m27Target = mapOf(7 to 0.85f)),
+        )
+        val res = VisualTractRetargeter.retargetVisualTract200Hz(base200, spans, bank, bellOverlays = overlays)
+        assertTrue(res.applied)
+        assertEquals(0.85, res.visualTract19_200hz[40][7], 0.05)
+
+        // Overlapping delta pushing past VO max (1.5) followed by target computes against clamped value
+        val clampedOverlays = listOf(
+            VisualBellOverlay(10, 70, 0.5, m27Delta = mapOf(7 to 2.5f)),
+            VisualBellOverlay(10, 70, 0.5, m27Target = mapOf(7 to 0.70f)),
+        )
+        val resClamped = VisualTractRetargeter.retargetVisualTract200Hz(base200, spans, bank, bellOverlays = clampedOverlays)
+        assertTrue(resClamped.applied)
+        assertEquals(0.70, resClamped.visualTract19_200hz[40][7], 0.05)
+
+        // Locked reference inpaint frames preserve verbatim reference VO under bell overlay AND keep VoQS HY delta
+        val size = 66
+        val sample = IntArray((size + 3) / 4) { t -> min(t * 4 + 2, size - 1) }
+        val n50 = sample.size
+        val baseTract = neutralTract19Float()
+        val refPhys50 = Array(n50) {
+            M33Contract.REST_M33_PHYS.copyOf().also { row ->
+                for (k in 0 until 17) row[k] = baseTract[VisualTractRetargeter.TRACT17_TO_19[k]]
+                row[7] = -0.10f
+                row[1] = -4.50f
+            }
+        }
+        val m33Pre = buildSyntheticM33FromTract19(n50, baseTract)
+        val keepRef200 = FloatArray(size) { i -> if (i in 20 until 46) 1.0f else 0.0f }
+        val refSpans = listOf(
+            AnnotationSpanInput(0, 20, 0, 20 * 240, "a", "normal"),
+            AnnotationSpanInput(20, 46, 20 * 240, 46 * 240, "ɸ", "normal", m27Delta = mapOf(7 to 0.40f)),
+            AnnotationSpanInput(46, 66, 46 * 240, 66 * 240, "a", "normal"),
+        )
+        val req = AnnotationTrajectoryRequest(
+            stepHz = 200,
+            sampleCount = size * 240,
+            tractFrames19 = List(size) { baseTract.copyOf() },
+            f0Hz = FloatArray(size) { 145f },
+            pressurePa = FloatArray(size) { 680f },
+            predictArticulation = true,
+            poseSource = "model",
+            spans = refSpans,
+            referenceInpaint = true,
+            inpaintSpans = listOf(0 to 20, 46 to 66),
+            referenceM33Phys50hz = refPhys50,
+            voqsHyDelta50hz = FloatArray(n50) { 0.40f },
+            synthMode = "neural",
+        )
+        val refOut = CoreSynthesisPipeline.computeDecoupledVisualOutputs(
+            req = req,
+            m33PreBellVoqsTrill50 = m33Pre,
+            m33Final50 = m33Pre.copyOf(),
+            sampleIdx50 = sample,
+            locks200 = FloatArray(size * 27),
+            protectedWeights200 = FloatArray(size),
+            customSpan200 = BooleanArray(size),
+            visualAllowSpans = booleanArrayOf(true, false, true),
+            keepRef200 = keepRef200,
+            manRoot200 = BooleanArray(size),
+            lh200 = FloatArray(size),
+            trillSpans = emptyList(),
+            poseBank = bank,
+        )
+        assertTrue(refOut.applied)
+        val vis50 = refOut.visualTract19_50hz!!
+        val coreIdx = (0 until n50).filter { sample[it] in 28..38 }
+        assertTrue(coreIdx.isNotEmpty())
+        for (t in coreIdx) {
+            assertEquals("Locked reference VO altered at t=$t", -0.10f, vis50[t][7], 0.03f)
+            assertTrue("Expected VoQS HY delta preserved on locked reference frame at t=$t, got ${vis50[t][1]}", vis50[t][1] > -4.25f)
+        }
     }
 
     @Test

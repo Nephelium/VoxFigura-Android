@@ -157,6 +157,17 @@ const enRows = api.g2p.reviewText('hello, banana chatbots!', 'Standard Chinese (
 });
 assert.strictEqual(enRows.map(r => r.word).join('|'), 'hello|banana|chatbots', `Unsplit English reviewText mismatch: ${JSON.stringify(enRows)}`);
 
+const baLowerRows = api.g2p.reviewText('ba', 'Standard Chinese (Beijing)严', cmu, new Map(), undefined, {
+  splitEnglishSyllables: true,
+  primaryLang: 'en',
+});
+assert.strictEqual(baLowerRows.length, 1, `Lowercase 'ba' should resolve as single syllable: ${JSON.stringify(baLowerRows)}`);
+const baUpperRows = api.g2p.reviewText('BA', 'Standard Chinese (Beijing)严', cmu, new Map(), undefined, {
+  splitEnglishSyllables: true,
+  primaryLang: 'en',
+});
+assert.strictEqual(baUpperRows.length, 2, `Uppercase 'BA' should keep acronym two-syllable reading first: ${JSON.stringify(baUpperRows)}`);
+
 const buParsed = api.g2p.parseMandarinParenAnnotation('bu2');
 const buResolved = buParsed ? api.g2p.resolveMandarinPinyinOverride('不', buParsed, 'Standard Chinese (Beijing)严') : null;
 assert.ok(buResolved && buResolved.primary.includes('˧˥') && buResolved.canonical === 'bu2', `Mandarin paren override failed: ${JSON.stringify(buResolved)}`);

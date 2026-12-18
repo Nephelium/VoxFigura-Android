@@ -1477,7 +1477,12 @@ class CoreSynthesisPipeline(
                     trillSpans = if (!req.trillModulated) trillSpans else emptyList(),
                     poseBank = visualPoseBank,
                 )
-            }.getOrElse {
+            }.getOrElse { err ->
+                java.util.logging.Logger.getLogger("CoreSynthesisPipeline").log(
+                    java.util.logging.Level.WARNING,
+                    "visual_tract_retarget failed; falling back to acoustic tract",
+                    err,
+                )
                 DecoupledVisualOutputs(null, null, null, applied = false)
             }
         } else {
@@ -4113,7 +4118,15 @@ class CoreSynthesisPipeline(
                     val dst = vis200[i]
                     val orig = visOrig200[i]
                     for (d in 0 until 19) {
-                        dst[d] = dst[d] * (1.0 - wRef) + orig[d] * wRef
+                        val refVal = if (d == VisualTractRetargeter.IDX_HY && voqsHy200 != null) {
+                            (orig[d] + voqsHy200[i]).coerceIn(
+                                VisualTractRetargeter.TRACT19_JD2_MIN[d],
+                                VisualTractRetargeter.TRACT19_JD2_MAX[d],
+                            )
+                        } else {
+                            orig[d]
+                        }
+                        dst[d] = dst[d] * (1.0 - wRef) + refVal * wRef
                     }
                 }
             }
@@ -4121,7 +4134,7 @@ class CoreSynthesisPipeline(
             val visT19_50 = VisualTractRetargeter.downsampleVisualTract200To50(vis200, sampleIdx50)
             val visLh50 = FloatArray(n50) { t ->
                 val lhIn = lh200[sampleIdx50[t]].coerceIn(-1f, 1f)
-                if (abs(lhIn) > 1e-4f) lhIn else m33Final50[t * 33 + 19]
+                if (abs(lhIn) > 1e-3f) lhIn else m33Final50[t * 33 + 19]
             }
             val visMr50 = BooleanArray(n50) { t ->
                 val s = sampleIdx50[t]
@@ -4129,7 +4142,7 @@ class CoreSynthesisPipeline(
             }
             if (useRefInpaint && refPhys50 != null) {
                 for (t in 0 until min(n50, refPhys50.size)) {
-                    if (keepRef200!![sampleIdx50[t]] >= 0.99f) {
+                    if (keepRef200!![sampleIdx50[t]] >= 1.0f - 1e-6f) {
                         visT19_50[t][14] = refPhys50[t][17].toDouble()
                             .coerceIn(VisualTractRetargeter.TRACT19_JD2_MIN[14], VisualTractRetargeter.TRACT19_JD2_MAX[14])
                             .toFloat()
@@ -4625,7 +4638,10 @@ class CoreSynthesisPipeline(
                     val s = sampleIdx50[t]
                     if (s < a || s >= b) continue
                     val bw = bell[s - a]
-                    for (j in 0 until 33) m33Out[t * 33 + j] += bw * deltaM33[j]
+                    for (j in 0 until 33) {
+                        m33Out[t * 33 + j] = (m33Out[t * 33 + j] + bw * deltaM33[j])
+                            .coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
+                    }
                     if (deltaF0 != 0f) {
                         f0Out[t] = (f0Out[t] + bw * deltaF0).coerceIn(20f, M33Contract.F0_SYNTH_MAX_HZ.toFloat())
                     }

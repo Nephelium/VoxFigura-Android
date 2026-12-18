@@ -53,6 +53,7 @@ internal class UserLexiconBackupStore(
         const val MAX_BOOK_BYTES = 64L * 1024L * 1024L
         const val MAX_BACKUP_BOOKS = 4096
         const val MAX_BACKUP_TOMBSTONES = 2048
+        private const val MAX_BACKUP_AUX_TOMBSTONES = 512
         private const val MAX_BOOK_ID_CHARS = 256
         private const val MAX_AUX_KEYS = 512
         private val AUX_KEY_RE = Regex("^vocalcut\\.[A-Za-z0-9._:\\-]{1,200}$")
@@ -104,7 +105,7 @@ internal class UserLexiconBackupStore(
             if (serialized.toByteArray(Charsets.UTF_8).size.toLong() > MAX_MANIFEST_BYTES) {
                 throw UserDataStoreException(HttpStatusCode.PayloadTooLarge, "payload_too_large", "词典备份清单超出大小上限")
             }
-            atomicWriteFile(target, serialized)
+            atomicWriteFile(target, serialized, validateBackup = { isManifestRecord(it) })
             merged
         }
     }
@@ -121,7 +122,24 @@ internal class UserLexiconBackupStore(
         val parsed = parseJsonObject(rawBody)
         val book = validateBookPayload(parsed)
         val target = bookFile(book.id)
-        return withFileLock(target) {
+        // Serialize against writeBackupManifest on the same lock key to avoid tombstone check TOCTOU races.
+        return withFileLock(manifestFile()) {
+            val manifest = readBackupManifest()
+            val manifestTombs = manifest?.get("tombstones") as? JsonArray
+            if (manifestTombs != null) {
+                for (item in manifestTombs) {
+                    val obj = item as? JsonObject ?: continue
+                    if (obj["id"].stringOrNullExact() != book.id) continue
+                    val delAt = finiteStamp(obj["deletedAt"]) ?: continue
+                    if (delAt >= book.updatedAt) {
+                        throw UserDataStoreException(
+                            HttpStatusCode.Conflict,
+                            "deleted_book_rejected",
+                            "该词典已在其他窗口删除，已拒绝用旧副本写回备份",
+                        )
+                    }
+                }
+            }
             val existing = readBackupBook(book.id)
             if (existing != null) {
                 val prev = existing.value
@@ -154,7 +172,7 @@ internal class UserLexiconBackupStore(
             if (serialized.toByteArray(Charsets.UTF_8).size.toLong() > MAX_BOOK_BYTES) {
                 throw UserDataStoreException(HttpStatusCode.PayloadTooLarge, "payload_too_large", "词典快照超出大小上限")
             }
-            atomicWriteFile(target, serialized)
+            atomicWriteFile(target, serialized, validateBackup = { isBookRecord(it) && it["id"].stringOrNullExact() == book.id })
             BackupBookSaveReceipt(
                 id = book.id,
                 updatedAt = book.updatedAt.toLong(),
@@ -175,9 +193,16 @@ internal class UserLexiconBackupStore(
         val deletedAt: Double,
     )
 
+    internal data class AuxTombstone(
+        val key: String,
+        val deletedAt: Double,
+    )
+
     internal data class ValidatedManifestPayload(
         val books: List<JsonObject>,
         val aux: Map<String, String>?,
+        val auxUpdatedAt: Map<String, Double>?,
+        val auxTombstones: List<AuxTombstone>,
         val tombstones: List<Tombstone>,
     )
 
@@ -252,15 +277,20 @@ internal class UserLexiconBackupStore(
         if (rawElem == null || rawElem is JsonNull) return emptyList()
         val arr = rawElem as? JsonArray
             ?: throw UserDataStoreException(HttpStatusCode.BadRequest, "validation_error", "tombstones 须为数组")
-        val out = ArrayList<Tombstone>(minOf(arr.size, MAX_BACKUP_TOMBSTONES))
-        for (i in 0 until minOf(arr.size, MAX_BACKUP_TOMBSTONES)) {
-            val obj = arr[i] as? JsonObject ?: continue
+        val byId = LinkedHashMap<String, Tombstone>()
+        for (item in arr) {
+            val obj = item as? JsonObject ?: continue
             val id = obj["id"].stringOrNullExact() ?: continue
             if (!isValidBackupBookId(id)) continue
             val deletedAt = finiteStamp(obj["deletedAt"]) ?: continue
-            out.add(Tombstone(id, deletedAt))
+            val prev = byId[id]
+            if (prev == null || deletedAt > prev.deletedAt) {
+                byId[id] = Tombstone(id, deletedAt)
+            }
         }
-        return out
+        return byId.values
+            .sortedByDescending { it.deletedAt }
+            .take(MAX_BACKUP_TOMBSTONES)
     }
 
     private fun sanitizeAux(rawElem: JsonElement?): Map<String, String>? {
@@ -285,6 +315,42 @@ internal class UserLexiconBackupStore(
         return out
     }
 
+    private fun sanitizeAuxUpdatedAt(rawElem: JsonElement?): Map<String, Double>? {
+        if (rawElem == null || rawElem is JsonNull) return null
+        val obj = rawElem as? JsonObject
+            ?: throw UserDataStoreException(HttpStatusCode.BadRequest, "validation_error", "auxUpdatedAt 须为对象")
+        if (obj.size > MAX_AUX_KEYS) {
+            throw UserDataStoreException(HttpStatusCode.BadRequest, "validation_error", "auxUpdatedAt 键数量超出上限")
+        }
+        val out = LinkedHashMap<String, Double>(obj.size)
+        for ((k, v) in obj) {
+            if (!AUX_KEY_RE.matches(k)) continue
+            val stamp = finiteStamp(v) ?: continue
+            out[k] = stamp
+        }
+        return out
+    }
+
+    private fun sanitizeAuxTombstones(rawElem: JsonElement?): List<AuxTombstone> {
+        if (rawElem == null || rawElem is JsonNull) return emptyList()
+        val arr = rawElem as? JsonArray
+            ?: throw UserDataStoreException(HttpStatusCode.BadRequest, "validation_error", "auxTombstones 须为数组")
+        val byKey = LinkedHashMap<String, AuxTombstone>()
+        for (item in arr) {
+            val obj = item as? JsonObject ?: continue
+            val key = obj["key"].stringOrNullExact() ?: continue
+            if (!AUX_KEY_RE.matches(key)) continue
+            val deletedAt = finiteStamp(obj["deletedAt"]) ?: continue
+            val prev = byKey[key]
+            if (prev == null || deletedAt > prev.deletedAt) {
+                byKey[key] = AuxTombstone(key, deletedAt)
+            }
+        }
+        return byKey.values
+            .sortedByDescending { it.deletedAt }
+            .take(MAX_BACKUP_AUX_TOMBSTONES)
+    }
+
     internal fun validateManifestPayload(body: JsonObject): ValidatedManifestPayload {
         if (body["schema"].stringOrNullExact() != USER_LEXICON_BACKUP_SCHEMA) {
             throw UserDataStoreException(HttpStatusCode.BadRequest, "validation_error", "词典备份清单 schema 无效")
@@ -307,6 +373,8 @@ internal class UserLexiconBackupStore(
         return ValidatedManifestPayload(
             books = books,
             aux = sanitizeAux(body["aux"]),
+            auxUpdatedAt = sanitizeAuxUpdatedAt(body["auxUpdatedAt"]),
+            auxTombstones = sanitizeAuxTombstones(body["auxTombstones"]),
             tombstones = sanitizeTombstones(body["tombstones"]),
         )
     }
@@ -377,11 +445,10 @@ internal class UserLexiconBackupStore(
             }
         }
 
-        val incomingIds = incoming.books.mapNotNullTo(HashSet()) { it["id"].stringOrNullExact() }
         for ((id, tomb) in tombById.entries.toList()) {
             val book = byId[id] ?: continue
             val bookUpdatedAt = finiteStamp(book["updatedAt"]) ?: 0.0
-            if (id !in incomingIds && tomb.deletedAt >= bookUpdatedAt) {
+            if (tomb.deletedAt >= bookUpdatedAt) {
                 byId.remove(id)
             } else {
                 tombById.remove(id)
@@ -400,11 +467,70 @@ internal class UserLexiconBackupStore(
                 prevAux[k] = s
             }
         }
-        val finalAux: Map<String, String> = if (incoming.aux != null && (incoming.aux.isNotEmpty() || prevAux.isEmpty())) {
-            incoming.aux
-        } else {
-            prevAux
+        val prevAuxStampsObj = existing?.get("auxUpdatedAt") as? JsonObject
+        val prevAuxStamps = LinkedHashMap<String, Double>()
+        if (prevAuxStampsObj != null) {
+            for ((k, v) in prevAuxStampsObj) {
+                val stamp = finiteStamp(v) ?: continue
+                prevAuxStamps[k] = stamp
+            }
         }
+        val aux = LinkedHashMap<String, String>(prevAux)
+        val auxUpdatedAt = LinkedHashMap<String, Double>(prevAuxStamps)
+        val incomingStamps = incoming.auxUpdatedAt
+        val nowDouble = nowMs.toDouble()
+        if (incoming.aux != null) {
+            for ((key, value) in incoming.aux) {
+                val hasPrev = prevAux.containsKey(key)
+                if (incomingStamps != null) {
+                    val prevStamp = prevAuxStamps[key] ?: 0.0
+                    val nextStamp = incomingStamps[key] ?: 0.0
+                    if (!hasPrev || nextStamp >= prevStamp) {
+                        aux[key] = value
+                        auxUpdatedAt[key] = nextStamp
+                    }
+                } else {
+                    // Legacy clients without per-key timestamps keep key-level merge behavior.
+                    aux[key] = value
+                    auxUpdatedAt[key] = maxOf(prevAuxStamps[key] ?: 0.0, nowDouble)
+                }
+            }
+        }
+
+        val auxTombByKey = LinkedHashMap<String, AuxTombstone>()
+        val existingAuxTombs = existing?.get("auxTombstones") as? JsonArray
+        if (existingAuxTombs != null) {
+            for (item in existingAuxTombs) {
+                val obj = item as? JsonObject ?: continue
+                val key = obj["key"].stringOrNullExact() ?: continue
+                if (!AUX_KEY_RE.matches(key)) continue
+                val delAt = finiteStamp(obj["deletedAt"]) ?: continue
+                val prev = auxTombByKey[key]
+                if (prev == null || delAt > prev.deletedAt) {
+                    auxTombByKey[key] = AuxTombstone(key, delAt)
+                }
+            }
+        }
+        for (t in incoming.auxTombstones) {
+            val prev = auxTombByKey[t.key]
+            if (prev == null || t.deletedAt > prev.deletedAt) {
+                auxTombByKey[t.key] = t
+            }
+        }
+        for ((key, tomb) in auxTombByKey.entries.toList()) {
+            if (!aux.containsKey(key)) continue
+            val curStamp = auxUpdatedAt[key] ?: 0.0
+            if (tomb.deletedAt >= curStamp) {
+                aux.remove(key)
+                auxUpdatedAt.remove(key)
+            } else {
+                auxTombByKey.remove(key)
+            }
+        }
+        val mergedAuxTombs = auxTombByKey.values
+            .sortedByDescending { it.deletedAt }
+            .take(MAX_BACKUP_AUX_TOMBSTONES)
+        val keptAuxKeys = aux.keys.take(MAX_AUX_KEYS)
 
         return buildJsonObject {
             put("schema", JsonPrimitive(USER_LEXICON_BACKUP_SCHEMA))
@@ -421,8 +547,29 @@ internal class UserLexiconBackupStore(
             put(
                 "aux",
                 buildJsonObject {
-                    for ((k, v) in finalAux) {
-                        put(k, JsonPrimitive(v))
+                    for (k in keptAuxKeys) {
+                        put(k, JsonPrimitive(aux[k]!!))
+                    }
+                },
+            )
+            put(
+                "auxUpdatedAt",
+                buildJsonObject {
+                    for (k in keptAuxKeys) {
+                        put(k, toNumberPrimitive(auxUpdatedAt[k] ?: 0.0))
+                    }
+                },
+            )
+            put(
+                "auxTombstones",
+                buildJsonArray {
+                    for (t in mergedAuxTombs) {
+                        add(
+                            buildJsonObject {
+                                put("key", JsonPrimitive(t.key))
+                                put("deletedAt", toNumberPrimitive(t.deletedAt))
+                            },
+                        )
                     }
                 },
             )
@@ -449,9 +596,16 @@ internal class UserLexiconBackupStore(
             obj["entries"] is JsonObject
     }
 
-    private fun isManifestRecord(obj: JsonObject): Boolean =
-        obj["schema"].stringOrNullExact() == USER_LEXICON_BACKUP_SCHEMA &&
-            obj["books"] is JsonArray
+    private fun isManifestRecord(obj: JsonObject): Boolean {
+        if (obj["schema"].stringOrNullExact() != USER_LEXICON_BACKUP_SCHEMA) return false
+        val books = obj["books"] as? JsonArray ?: return false
+        if (!books.all { it is JsonObject && isValidBackupBookId(it["id"].stringOrNullExact()) }) return false
+        val tombs = obj["tombstones"]
+        if (tombs != null && tombs !is JsonNull && tombs !is JsonArray) return false
+        val aux = obj["aux"]
+        if (aux != null && aux !is JsonNull && aux !is JsonObject) return false
+        return true
+    }
 
     private fun readJsonWithBackup(target: File, validate: (JsonObject) -> Boolean): BackupBookReadResult? {
         val candidates = listOf(target, File("${target.path}.bak"))
@@ -466,7 +620,12 @@ internal class UserLexiconBackupStore(
         return null
     }
 
-    internal fun atomicWriteFile(target: File, text: String) {
+    internal fun atomicWriteFile(
+        target: File,
+        text: String,
+        validateBackup: ((JsonObject) -> Boolean)? = null,
+        maxBackupCheckBytes: Long = MAX_BOOK_BYTES,
+    ) {
         val dir = target.parentFile ?: lexiconDir
         dir.mkdirs()
         val randBytes = ByteArray(6).also { RNG.nextBytes(it) }
@@ -479,9 +638,32 @@ internal class UserLexiconBackupStore(
                 fos.flush()
                 runCatching { fos.fd.sync() }
             }
-            if (target.isFile) {
-                val bak = File("${target.path}.bak")
-                Files.copy(target.toPath(), bak.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            val existingText = if (target.isFile && target.length() <= maxBackupCheckBytes) {
+                runCatching { target.readText(Charsets.UTF_8) }.getOrNull()
+            } else {
+                null
+            }
+            if (existingText != null) {
+                val existingValid = runCatching {
+                    val parsed = json.parseToJsonElement(existingText) as? JsonObject ?: return@runCatching false
+                    validateBackup?.invoke(parsed) ?: true
+                }.getOrDefault(false)
+                if (existingValid) {
+                    val bakRand = ByteArray(6).also { RNG.nextBytes(it) }
+                    val bakTmp = File(dir, "${target.name}.bak.${MediaContainerParsers.bytesToHex(bakRand)}.tmp")
+                    try {
+                        val existingBytes = existingText.toByteArray(Charsets.UTF_8)
+                        FileOutputStream(bakTmp).use { fos ->
+                            fos.write(existingBytes)
+                            fos.flush()
+                            runCatching { fos.fd.sync() }
+                        }
+                        moveWithRetry(bakTmp, File("${target.path}.bak"))
+                    } catch (bakErr: Throwable) {
+                        runCatching { bakTmp.delete() }
+                        throw bakErr
+                    }
+                }
             }
             moveWithRetry(tmp, target)
         } catch (err: Throwable) {

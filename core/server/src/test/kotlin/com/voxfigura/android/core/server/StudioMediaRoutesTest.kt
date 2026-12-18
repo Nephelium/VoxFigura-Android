@@ -44,7 +44,7 @@ class StudioMediaRoutesTest {
             LocalEngineServices(
                 assetSource = FilesystemAssetSource(assetsRoot),
                 cacheDir = tempDir,
-                appVersionName = "1.1.7-test",
+                appVersionName = "1.1.8-test",
                 mediaEncoderBackend = fakeBackend,
             ),
         )

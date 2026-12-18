@@ -42,7 +42,7 @@ class UserDataRoutesTest {
             LocalEngineServices(
                 assetSource = FilesystemAssetSource(assetsRoot),
                 cacheDir = tempDir,
-                appVersionName = "1.1.7-test",
+                appVersionName = "1.1.8-test",
                 userDataDir = userDataDir,
             ),
         )
@@ -238,6 +238,82 @@ class UserDataRoutesTest {
     }
 
     @Test
+    fun `aux timestamps, auxTombstones, deleted_book_rejected, and corrupted-primary bak protection work`() {
+        val put1 = request(
+            "PUT",
+            "/api/user-data/lexicon",
+            body = """
+                {
+                  "schema": "voxfigura/user-lexicon-backup",
+                  "books": [{"id": "b1", "name": "广府", "updatedAt": 2000, "entryCount": 5}],
+                  "aux": {
+                    "vocalcut.dictPrefs.v1": "{\"lang\":\"yue\"}",
+                    "vocalcut.pack.a": "v2"
+                  },
+                  "auxUpdatedAt": {
+                    "vocalcut.dictPrefs.v1": 2000,
+                    "vocalcut.pack.a": 2000
+                  }
+                }
+            """.trimIndent().toByteArray(),
+        )
+        assertEquals(200, put1.status)
+
+        // Older auxUpdatedAt must NOT clobber newer value; auxTombstone newer than stamp deletes vocalcut.pack.a
+        val put2 = request(
+            "PUT",
+            "/api/user-data/lexicon",
+            body = """
+                {
+                  "schema": "voxfigura/user-lexicon-backup",
+                  "books": [{"id": "b1", "name": "广府", "updatedAt": 2000, "entryCount": 5}],
+                  "aux": {
+                    "vocalcut.dictPrefs.v1": "{\"lang\":\"cmn\"}",
+                    "vocalcut.pack.b": "added"
+                  },
+                  "auxUpdatedAt": {
+                    "vocalcut.dictPrefs.v1": 1000,
+                    "vocalcut.pack.b": 2500
+                  },
+                  "auxTombstones": [{"key": "vocalcut.pack.a", "deletedAt": 2100}],
+                  "tombstones": [{"id": "b1", "deletedAt": 2500}]
+                }
+            """.trimIndent().toByteArray(),
+        )
+        assertEquals(200, put2.status)
+        val m2 = json.parseToJsonElement(put2.text()).jsonObject["manifest"]!!.jsonObject
+        // Even though b1 was in incoming.books, tombstone deletedAt (2500) >= book.updatedAt (2000) removes it
+        assertTrue(m2["books"]!!.jsonArray.isEmpty())
+        val aux2 = m2["aux"]!!.jsonObject
+        assertEquals("{\"lang\":\"yue\"}", aux2["vocalcut.dictPrefs.v1"]!!.jsonPrimitive.content)
+        assertFalse(aux2.containsKey("vocalcut.pack.a"))
+        assertEquals("added", aux2["vocalcut.pack.b"]!!.jsonPrimitive.content)
+
+        // Writing a stale snapshot of deleted book b1 is rejected with 409 deleted_book_rejected
+        val staleDeletedBook = request(
+            "PUT",
+            "/api/user-data/lexicon/book",
+            body = """{"id":"b1","updatedAt":2000,"entries":{"好":{"word":"好"}}}""".toByteArray(),
+        )
+        assertEquals(409, staleDeletedBook.status)
+        assertEquals("deleted_book_rejected", errorCode(staleDeletedBook))
+
+        // Corrupt primary manifest.json -> next valid write must NOT overwrite valid .bak with the corrupted bytes
+        val manifestFile = File(userDataDir, "lexicon/manifest.json")
+        val bakFile = File(userDataDir, "lexicon/manifest.json.bak")
+        val bakBefore = bakFile.readText(Charsets.UTF_8)
+        manifestFile.writeText("{{{broken-primary", Charsets.UTF_8)
+
+        val put3 = request(
+            "PUT",
+            "/api/user-data/lexicon",
+            body = """{"schema":"voxfigura/user-lexicon-backup","books":[{"id":"b2","name":"闽南","updatedAt":3000,"entryCount":1}]}""".toByteArray(),
+        )
+        assertEquals(200, put3.status)
+        assertEquals(bakBefore, bakFile.readText(Charsets.UTF_8))
+    }
+
+    @Test
     fun `LocalEngineServer binds preferred port with BindException fallback and stable rebind`() {
         val blocker = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val occupiedPort = blocker.localPort
@@ -250,7 +326,7 @@ class UserDataRoutesTest {
             LocalEngineServices(
                 assetSource = FilesystemAssetSource(assetsRoot),
                 cacheDir = tempDir,
-                appVersionName = "1.1.7-test",
+                appVersionName = "1.1.8-test",
                 userDataDir = userDataDir,
                 preferredPorts = listOf(occupiedPort, preferredFreePort),
             ),
@@ -268,7 +344,7 @@ class UserDataRoutesTest {
             LocalEngineServices(
                 assetSource = FilesystemAssetSource(assetsRoot),
                 cacheDir = tempDir,
-                appVersionName = "1.1.7-test",
+                appVersionName = "1.1.8-test",
                 userDataDir = userDataDir,
                 preferredPorts = listOf(preferredFreePort),
             ),

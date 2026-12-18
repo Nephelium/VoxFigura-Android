@@ -1,6 +1,6 @@
 # VoxFigura-Android 系统架构设计
 
-## 1. 技术栈与模块边界（v1.1.7 / Core 2.2）
+## 1. 技术栈与模块边界（v1.1.8 / Core 2.2）
 
 ```text
 :app (Compose Shell, Android WebView, 顶部撤销/重做叠加层, PackManagerSheet, AppUpdateSheet, SAF Picker)

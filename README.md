@@ -1,6 +1,6 @@
 # VoxFigura-Android
 
-[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.7`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.4`** 解耦视觉声道重定向、声学感知流式分块、多声部合唱舞台与内置示例工程、词典跨重启持久备份及音素批处理替换韵母，并彻底修复安卓平板大退重置与旧版系统 WebView 音频合成兼容问题）。
+[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.8`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.5`** 编曲钢琴卷帘直接画音符/批量平移/一键消除重叠/监听总音量与草稿自动持久化、高分屏 `60%–130%` 手动缩放、BPM `20–300`、视觉声道重叠微调顺序夹紧与参考锁帧保护及个人词典 `auxUpdatedAt`/`auxTombstones` 跨重启持久备份）。
 
 - 开源仓库：[https://github.com/Nephelium/VoxFigura-Android](https://github.com/Nephelium/VoxFigura-Android)
 - 上游项目：[https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)
@@ -14,7 +14,7 @@
   - C++17 NDK 原生计算层严格使用 `Float64` 完成 3 阶临界阻尼 `qTA` 递归、64 谐波 NSF、V5-TD-FIR / Wideband / LowCreak 24 kHz 声码器 DSP（含三段式噪声尖峰抑制守卫）、15 组 VoQS 发声态调制及并发 VTL 2.4 纯几何声道求解池。
 - **零漂移 G2P 与词典系统**：嵌入式 QuickJS 单线程沙箱运行 `g2p-core.bundle.js`，离线覆盖普通话、粤语、现代汉语方言（含内置北大《汉语方言词汇》十八方言对比分片）、20 套古汉语拟音（含 2026 `unt` 切韵 RTR 方案）以及英/日/韩/西多语转写；超 60 秒长文本或导入标注自动分段无硬上限流式合成；严禁自内置 `osfans/MCPDict`，支持按需由用户通过系统文件选择器（SAF）只读挂载本地 `.db`/`.apk`（内嵌 `androidx.sqlite:sqlite-bundled` 原生 FTS5 引擎与 v3 学术标音清洗管线，全面兼容新版汉字音典全虚表数据库）。
 
-## 双风味安装包（`v1.1.7`, `versionCode = 11700`）
+## 双风味安装包（`v1.1.8`, `versionCode = 11800`）
 
 | 风味 | 说明 |
 | :--- | :--- |

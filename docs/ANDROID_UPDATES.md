@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-18T23:12:00+08:00",
+  "updated_at": "2026-12-19T01:46:00+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.7",
-      "version_code": 11700,
-      "released_at": "2026-12-18",
-      "title": "VoxFigura Android v1.1.7",
-      "notes_markdown": "- 根治安卓端大退重启后界面设置与固定方言词典全部重置的问题：为全量版与精简版分配独立固定首选回环端口（开启 reuseAddress 与冲突顺延），同步实现 /api/user-data/lexicon 跨重启持久化词典备份并将外挂汉字音典状态迁至持久化目录\n- 修复国产安卓平板旧版系统 WebView 无法播放音频并弹出英文异常或提示请检查引擎的问题：首屏预注入零开销纯 ES5 兼容垫片（完整补齐 AbortSignal.any/timeout/throwIfAborted、Array.prototype.toReversed/at、roundRect、Promise.withResolvers 及 AudioContext 采样率回退）\n- 同步上游 v1.1.4 核心更新：端侧 Kotlin 全程 Float64 移植解耦视觉声道重定向引擎与声学感知流式分块规划，同步内置《壁上观》《关山酒》多轨合唱示例工程、多声部合唱舞台、语音合成页音素批处理「韵母」页签、古音拟音署名与长视频 600 秒导出超时\n- 优化移动端交互体验：屏蔽安卓 SAF 保存前的桌面假成功 Toast 并提升导出提示层级，修复 .rm-pbatch-popover 与编曲发送进度弹窗系统返回键及安全区/输入法避让，改进窄屏编曲 7 按钮两行排布",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.7-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.7",
+      "version": "1.1.8",
+      "version_code": 11800,
+      "released_at": "2026-12-19",
+      "title": "VoxFigura Android v1.1.8",
+      "notes_markdown": "- 同步上游 v1.1.5 声乐编曲台升级：支持无待绑词直接落笔/双击画音符（自动补入默认开口元音）、多音符左右批量平移（同步平移手绘 F0）、重叠音符实时警示与一键「消除重叠」、真实比例琴键与窄音符防遮挡浮标、可见网格统一吸附、BPM 范围扩充至 20–300 及刷新自动恢复草稿\n- 轨道音量全链路修复与高分屏缩放：修复单人声试听/单音节试听/单轨导出忽略当前轨音量的问题，新增可实时调节并持久化的「监听总音量」（0%–200%，自动增益模式下后置至限幅器之后），外观页与布局页手动缩放统一扩充为 60%–130%（步长 1%）并修复多处暗色/皮肤样式\n- 端侧引擎与持久化词典备份加固：Kotlin 视觉声道重定向引擎新增 bellProtectMask 保护掩码与钟形覆盖逐段边界夹紧、锁定参考帧保留 VoQS HY 偏移及异常告警日志；本地词典备份服务端 1:1 同步 auxUpdatedAt 逐键时间戳 LWW、auxTombstones 删除墓碑、409 deleted_book_rejected 锁保护与 .bak 合法性校验；同步修复英语小写 ba 误拆双音节与多声部合唱舞台歌词优先读取",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.8-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.8",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 228284682
+      "size_bytes": 228301174
     },
     "lite": {
-      "version": "1.1.7",
-      "version_code": 11700,
-      "released_at": "2026-12-18",
-      "title": "VoxFigura Android Lite v1.1.7",
-      "notes_markdown": "- 根治安卓端大退重启后界面设置与固定方言词典全部重置的问题：为全量版与精简版分配独立固定首选回环端口（开启 reuseAddress 与冲突顺延），同步实现 /api/user-data/lexicon 跨重启持久化词典备份并将外挂汉字音典状态迁至持久化目录\n- 修复国产安卓平板旧版系统 WebView 无法播放音频并弹出英文异常或提示请检查引擎的问题：首屏预注入零开销纯 ES5 兼容垫片（完整补齐 AbortSignal.any/timeout/throwIfAborted、Array.prototype.toReversed/at、roundRect、Promise.withResolvers 及 AudioContext 采样率回退）\n- 同步上游 v1.1.4 核心更新：端侧 Kotlin 全程 Float64 移植解耦视觉声道重定向引擎与声学感知流式分块规划，同步内置《壁上观》《关山酒》多轨合唱示例工程、多声部合唱舞台、语音合成页音素批处理「韵母」页签、古音拟音署名与长视频 600 秒导出超时\n- 优化移动端交互体验：屏蔽安卓 SAF 保存前的桌面假成功 Toast 并提升导出提示层级，修复 .rm-pbatch-popover 与编曲发送进度弹窗系统返回键及安全区/输入法避让，改进窄屏编曲 7 按钮两行排布",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.7-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.7",
+      "version": "1.1.8",
+      "version_code": 11800,
+      "released_at": "2026-12-19",
+      "title": "VoxFigura Android Lite v1.1.8",
+      "notes_markdown": "- 同步上游 v1.1.5 声乐编曲台升级：支持无待绑词直接落笔/双击画音符（自动补入默认开口元音）、多音符左右批量平移（同步平移手绘 F0）、重叠音符实时警示与一键「消除重叠」、真实比例琴键与窄音符防遮挡浮标、可见网格统一吸附、BPM 范围扩充至 20–300 及刷新自动恢复草稿\n- 轨道音量全链路修复与高分屏缩放：修复单人声试听/单音节试听/单轨导出忽略当前轨音量的问题，新增可实时调节并持久化的「监听总音量」（0%–200%，自动增益模式下后置至限幅器之后），外观页与布局页手动缩放统一扩充为 60%–130%（步长 1%）并修复多处暗色/皮肤样式\n- 端侧引擎与持久化词典备份加固：Kotlin 视觉声道重定向引擎新增 bellProtectMask 保护掩码与钟形覆盖逐段边界夹紧、锁定参考帧保留 VoQS HY 偏移及异常告警日志；本地词典备份服务端 1:1 同步 auxUpdatedAt 逐键时间戳 LWW、auxTombstones 删除墓碑、409 deleted_book_rejected 锁保护与 .bak 合法性校验；同步修复英语小写 ba 误拆双音节与多声部合唱舞台歌词优先读取",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.8-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.8",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 72892527
+      "size_bytes": 72909047
     }
   }
 }

@@ -1540,6 +1540,7 @@ object VisualTractRetargeter {
         }
 
         // Yield specifically on bell_overlays `target_params` columns so absolute user targets stay WYSIWYG
+        val bellProtectMask = Array(n) { BooleanArray(19) }
         if (!bellOverlays.isNullOrEmpty()) {
             for (ov in bellOverlays) {
                 val aC = ov.startFrame.coerceIn(0, n)
@@ -1551,6 +1552,15 @@ object VisualTractRetargeter {
                         val t19Col = TRACT17_TO_19[mCol]
                         for (k in 0 until (bC - aC)) {
                             gate[aC + k][t19Col] *= (1.0 - bell[k])
+                            bellProtectMask[aC + k][t19Col] = true
+                        }
+                    }
+                }
+                for (mCol in ov.m27Delta.keys) {
+                    if (mCol in 0 until 17) {
+                        val t19Col = TRACT17_TO_19[mCol]
+                        for (k in 0 until (bC - aC)) {
+                            bellProtectMask[aC + k][t19Col] = true
                         }
                     }
                 }
@@ -1561,9 +1571,8 @@ object VisualTractRetargeter {
             DoubleArray(19) { d -> baseTract19_200[i][d] + gate[i][d] * deltaSmooth[i][d] }
         }
 
-        // Re-apply bell_overlays relative deltas & absolute targets cleanly onto calibrated visual track
+        // Re-apply bell_overlays sequentially onto calibrated visual track so overlapping m27_target edits override cleanly
         if (!bellOverlays.isNullOrEmpty()) {
-            val bellDelta = Array(n) { DoubleArray(19) }
             for (ov in bellOverlays) {
                 val aC = ov.startFrame.coerceIn(0, n)
                 val bC = ov.endFrame.coerceIn(aC, n)
@@ -1591,12 +1600,11 @@ object VisualTractRetargeter {
                 }
                 for (k in 0 until (bC - aC)) {
                     val bw = bell[k]
-                    val dst = bellDelta[aC + k]
-                    for (d in 0 until 19) dst[d] += bw * d19[d]
+                    val dst = visual[aC + k]
+                    for (d in 0 until 19) {
+                        dst[d] = (dst[d] + bw * d19[d]).coerceIn(TRACT19_JD2_MIN[d], TRACT19_JD2_MAX[d])
+                    }
                 }
-            }
-            for (i in 0 until n) {
-                for (d in 0 until 19) visual[i][d] += bellDelta[i][d]
             }
         }
 
@@ -1616,7 +1624,7 @@ object VisualTractRetargeter {
             }
             if (maxDelta <= 1e-6) continue
             val col = DoubleArray(n) { i -> visual[i][d] }
-            val prot = BooleanArray(n) { i -> closureBallisticMask[i][d] > 0.5 }
+            val prot = BooleanArray(n) { i -> closureBallisticMask[i][d] > 0.5 || bellProtectMask[i][d] }
             val guarded = applyAccelGuard1d(col, dt, ACCEL_MAX_19[d], prot)
             for (i in 0 until n) visual[i][d] = guarded[i]
         }
