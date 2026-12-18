@@ -1,7 +1,7 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "0da72ee1c746237d67ea4ca1cd0ea9a8ea176eaf",
-  "upstream_dirty": false,
+  "upstream_commit": "80b5a0cb9d9daf35416f5eee9cc1f648f113b47c",
+  "upstream_dirty": true,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
     "https://nephelium.github.io/VoxFigura/app/"
@@ -2182,9 +2182,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 81389,
-    "manifest_sha256": "be5535f477177fda237ca2b13588a27f676757349323e1812fb1bb25b8bedf7e",
+    "manifest_sha256": "e4be9af0c4bb7c2e1cf1886749497b1cea6cf8d1a0b80a1265110e9b4375b582",
     "file_count": 484,
-    "total_bytes": 40139329
+    "total_bytes": 40271888
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

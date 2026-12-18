@@ -1291,6 +1291,59 @@ html.vf-use-local-undo .header-tools > button[aria-label="やり直す"] {
   flex: 1 1 200px !important;
 }
 
+.vf-android-phone .references-inline .export-modal-card.ref-modal-card {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow-y: visible !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-toolbar {
+  padding: 7px 8px !important;
+  gap: 6px !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-cat-seg {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  width: 100% !important;
+  gap: 3px !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-toolbar > .vc-sel {
+  width: 100% !important;
+  flex: 1 1 100% !important;
+  min-width: 0 !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-toolbar > .inp {
+  flex: 1 1 140px !important;
+  min-width: 120px !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-list-body {
+  padding: 8px !important;
+  gap: 6px !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-row-top {
+  flex-wrap: wrap !important;
+  align-items: flex-start !important;
+  gap: 6px !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-row-actions {
+  flex-wrap: wrap !important;
+  margin-left: auto !important;
+}
+
+.vf-android-phone .ref-modal-card .ref-cite,
+.vf-android-phone .ref-modal-card .ref-link-item {
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+
 /* ---------------- 4. Workbench Layouts: Portrait vs Landscape ---------------- */
 
 /* 4.1 Home & Settings / About / Guide / ModelReport / Explore */

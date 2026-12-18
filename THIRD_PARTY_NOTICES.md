@@ -10,7 +10,11 @@
   - Upstream C++20/17 geometry solver under `core/native-dsp/src/main/cpp/vtl24/` and anatomical speakers `JD2.speaker`, `W02.speaker`, `M01.speaker`.
   - License text bundled in runtime assets (`app/src/main/assets/voxfigura/licenses/VTL-LICENSE.txt`).
 - **PTBIPAPlus Font (`core/design/src/main/res/font/ptb_ipa_plus.ttf`)** — `SIL Open Font License 1.1 (OFL-1.1)`
-  - Preserves tone-letter ligatures, pre-composed IPA/extIPA glyphs, and historical Chinese tone contours; full license at [`licenses/OFL-PTBIPAPlus.txt`](./licenses/OFL-PTBIPAPlus.txt).
+  - Derived from **Doulos SIL v7.000** (SIL Global) and **Noto Sans Math**; preserves tone-letter ligatures, pre-composed IPA/extIPA glyphs, and historical Chinese tone contours; full license at [`licenses/OFL-PTBIPAPlus.txt`](./licenses/OFL-PTBIPAPlus.txt).
+- **Doulos SIL v7.000 (`DoulosSIL-Regular.ttf`, Web UI runtime assets)** — `SIL Open Font License 1.1 (OFL-1.1)` (SIL Global)
+- **3D Human Head Mesh (`anatomy/head.json`)** — `CC0-1.0` (`byzmod3d / FACE2`)
+- **Statistical Healthy Human Nasal Cavity 3D Mesh (`web/vocal-tract/assets/nasal.json`)** — `CC BY 4.0`
+  - Brüning, Hildebrandt, Heppt, Schmidt, Lamecker, Szengel, Amiridze, Ramm, Bindernagel, Zachow & Goubergrits (2020), Figshare DOI `10.6084/m9.figshare.9585410.v4`; spatially registered for real-time 2D/3D nasal cavity rendering with attribution preserved.
 
 ## 2. Android Runtime Libraries
 
@@ -41,7 +45,8 @@ Phonetic lexicons and dialect tables live as independent aggregated `.tsv.vfgz` 
 - **NK2028 Qieyun / Historical Chinese Extrapolations (`mc-qieyun-v1/schemes/*.tsv.vfgz`, derived via `nk2028/tshet-uinh-examples`)** — `MIT`
 - **Sinitic Dialects Aggregated Tables (`nan-tw-taihoa.tsv.vfgz`, `hak-mh.tsv.vfgz`, `wuu-sh.tsv.vfgz`)** — `CC-BY-SA-4.0` (`licenses/sinitic-dialects-attribution.txt`, GPLv3 §5 Mere Aggregation)
 - **OpenCC Data, WikiPron, Shuowen** — `Apache-2.0`
-- **NAIST Japanese Dictionary** — `NAIST-2003`
+- **NAIST Japanese Dictionary & UniDic (`ja-accent-v1/*`)** — `Modified BSD License (NAIST-2003)`
+- **Salamander Grand Piano v3 (`web/audio/salamander-piano/*`)** — `CC BY 3.0` (Alexander Holm)
 - **Unicode Character Database Excerpts** — `Unicode-3.0`
 
 ## 5. External Optional User-Mounted Database Policy
