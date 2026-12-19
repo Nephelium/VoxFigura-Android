@@ -1,6 +1,6 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "4248176c95343bddf27a9db5577e66d8da67a7ec",
+  "upstream_commit": "87ac7a078c1320395b47b5679af9476c9eee10b9",
   "upstream_dirty": false,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
@@ -701,117 +701,117 @@
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/lifangkuei-oc.tsv.gz",
-      "upstream_sha256": "e8082cfbd5b7b02541e4db982c33f07105e22cc6ef83386fa8e0f615dcbb9609",
-      "upstream_bytes": 223623,
+      "upstream_sha256": "e294c4e042bcdfe34ae1bcd526191a03165b268a534586983cd806cd3793e343",
+      "upstream_bytes": 225071,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/lifangkuei-oc.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 223623,
-      "target_sha256": "e8082cfbd5b7b02541e4db982c33f07105e22cc6ef83386fa8e0f615dcbb9609"
+      "target_bytes": 225071,
+      "target_sha256": "e294c4e042bcdfe34ae1bcd526191a03165b268a534586983cd806cd3793e343"
     },
     {
       "id": "dicts/mc-qieyun-v1/char-schemes/pboc.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/pboc.tsv.gz",
-      "upstream_sha256": "cebe3301b578c1d66d424b2a3b47ea47dc114180eaafab38082a5b91786f24d3",
-      "upstream_bytes": 138325,
+      "upstream_sha256": "e73ed9bf76505d33f7e45c140cd826e8cb72676385bf88dd3fddd380a9b683c1",
+      "upstream_bytes": 138407,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/pboc.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 138325,
-      "target_sha256": "cebe3301b578c1d66d424b2a3b47ea47dc114180eaafab38082a5b91786f24d3"
+      "target_bytes": 138407,
+      "target_sha256": "e73ed9bf76505d33f7e45c140cd826e8cb72676385bf88dd3fddd380a9b683c1"
     },
     {
       "id": "dicts/mc-qieyun-v1/char-schemes/sagart2019-oc.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/sagart2019-oc.tsv.gz",
-      "upstream_sha256": "cdd76f8b4fa4ba6cdc5c9178e0dc789aa2223e76abb557469b3ccd195c760d20",
-      "upstream_bytes": 5747,
+      "upstream_sha256": "e9034bde0d3757a1f0a44fbfc09c9f02ac351d5bdb7174fdab09c31f32994091",
+      "upstream_bytes": 5760,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/sagart2019-oc.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 5747,
-      "target_sha256": "cdd76f8b4fa4ba6cdc5c9178e0dc789aa2223e76abb557469b3ccd195c760d20"
+      "target_bytes": 5760,
+      "target_sha256": "e9034bde0d3757a1f0a44fbfc09c9f02ac351d5bdb7174fdab09c31f32994091"
     },
     {
       "id": "dicts/mc-qieyun-v1/char-schemes/schuessler-lhan.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/schuessler-lhan.tsv.gz",
-      "upstream_sha256": "675ea1014be1ead0dcddddb83034e18aa4fbd7fb9fb0e6b10e50650a1c8fc7d7",
-      "upstream_bytes": 44816,
+      "upstream_sha256": "e5a0de952e3c896797cd6557b7d250fb5c2e89ce290fcb26b519a41403ff9c9e",
+      "upstream_bytes": 45049,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/schuessler-lhan.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 44816,
-      "target_sha256": "675ea1014be1ead0dcddddb83034e18aa4fbd7fb9fb0e6b10e50650a1c8fc7d7"
+      "target_bytes": 45049,
+      "target_sha256": "e5a0de952e3c896797cd6557b7d250fb5c2e89ce290fcb26b519a41403ff9c9e"
     },
     {
       "id": "dicts/mc-qieyun-v1/char-schemes/schuessler-oc.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/schuessler-oc.tsv.gz",
-      "upstream_sha256": "cb391b2fc8412280f3c71d2777d11b311d4e91e5b768eb477e75ad343fe2e84d",
-      "upstream_bytes": 44590,
+      "upstream_sha256": "622fef4ff3121d91de3218dfdff20dd7c5903267cb4d218fcbc918fcd8984352",
+      "upstream_bytes": 44730,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/schuessler-oc.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 44590,
-      "target_sha256": "cb391b2fc8412280f3c71d2777d11b311d4e91e5b768eb477e75ad343fe2e84d"
+      "target_bytes": 44730,
+      "target_sha256": "622fef4ff3121d91de3218dfdff20dd7c5903267cb4d218fcbc918fcd8984352"
     },
     {
       "id": "dicts/mc-qieyun-v1/char-schemes/wangli-oc.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/wangli-oc.tsv.gz",
-      "upstream_sha256": "e34fcb169cf2823d6a9a98cf75b7e2d712056f4080849b80ab5833740efa5e66",
-      "upstream_bytes": 237238,
+      "upstream_sha256": "47a0ca279beb16cb47b63ba7a5a5922aa4127b70d76a5821d1f434f8bbf127d4",
+      "upstream_bytes": 238947,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/wangli-oc.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 237238,
-      "target_sha256": "e34fcb169cf2823d6a9a98cf75b7e2d712056f4080849b80ab5833740efa5e66"
+      "target_bytes": 238947,
+      "target_sha256": "47a0ca279beb16cb47b63ba7a5a5922aa4127b70d76a5821d1f434f8bbf127d4"
     },
     {
       "id": "dicts/mc-qieyun-v1/char-schemes/zhengzhang-oc.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/zhengzhang-oc.tsv.gz",
-      "upstream_sha256": "9f5bee9e65bfab8773557b528454002088d6cb94403fd54f475d29004204b27b",
-      "upstream_bytes": 228732,
+      "upstream_sha256": "78e476c3be2cae5af7cfe5d89f3f18f1f4f6e964bae811053537a8d233e960b4",
+      "upstream_bytes": 230100,
       "target_rel": "dicts/mc-qieyun-v1/char-schemes/zhengzhang-oc.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 228732,
-      "target_sha256": "9f5bee9e65bfab8773557b528454002088d6cb94403fd54f475d29004204b27b"
+      "target_bytes": 230100,
+      "target_sha256": "78e476c3be2cae5af7cfe5d89f3f18f1f4f6e964bae811053537a8d233e960b4"
     },
     {
       "id": "dicts/mc-qieyun-v1/chars.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/chars.tsv.gz",
-      "upstream_sha256": "2e5aaa250439ed9eaa8f378941d16401991cdcfa0d81c367e517a8332134bb30",
-      "upstream_bytes": 150284,
+      "upstream_sha256": "4b754aa716039995a3ba12dd0546b0980b2ad1505e4c049163bf531c955258de",
+      "upstream_bytes": 151264,
       "target_rel": "dicts/mc-qieyun-v1/chars.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 150284,
-      "target_sha256": "2e5aaa250439ed9eaa8f378941d16401991cdcfa0d81c367e517a8332134bb30"
+      "target_bytes": 151264,
+      "target_sha256": "4b754aa716039995a3ba12dd0546b0980b2ad1505e4c049163bf531c955258de"
     },
     {
       "id": "dicts/mc-qieyun-v1/manifest.json",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/manifest.json",
-      "upstream_sha256": "18f9bfb43b7fddb0d7ad3f1540fafaa64e1a98f326344395924436ecf827411e",
-      "upstream_bytes": 6282,
+      "upstream_sha256": "e91c157319ba2669da6aecb73658a2e08e5d9a7a3b274436640b9c8594672830",
+      "upstream_bytes": 6480,
       "target_rel": "dicts/mc-qieyun-v1/manifest.json",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 6282,
-      "target_sha256": "18f9bfb43b7fddb0d7ad3f1540fafaa64e1a98f326344395924436ecf827411e"
+      "target_bytes": 6480,
+      "target_sha256": "e91c157319ba2669da6aecb73658a2e08e5d9a7a3b274436640b9c8594672830"
     },
     {
       "id": "dicts/mc-qieyun-v1/positions.tsv.vfgz",
@@ -931,17 +931,30 @@
       "target_sha256": "bb4a5675f2e86d5a19fe896a69f1e5e7860a244113a78eb8406e0f3270e52c30"
     },
     {
+      "id": "dicts/mc-qieyun-v1/schemes/polyhedron-2014.tsv.vfgz",
+      "category": "dictionary",
+      "tier": "bundled",
+      "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/schemes/polyhedron-2014.tsv.gz",
+      "upstream_sha256": "e32b209d81ee926c33196b9e8e7999ec218afc3d78d8975924dccd8df7f68574",
+      "upstream_bytes": 26835,
+      "target_rel": "dicts/mc-qieyun-v1/schemes/polyhedron-2014.tsv.vfgz",
+      "compress_gz": false,
+      "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
+      "target_bytes": 26835,
+      "target_sha256": "e32b209d81ee926c33196b9e8e7999ec218afc3d78d8975924dccd8df7f68574"
+    },
+    {
       "id": "dicts/mc-qieyun-v1/schemes/polyhedron.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/schemes/polyhedron.tsv.gz",
-      "upstream_sha256": "72aec4bc3ffe1befa2eed318e5de6c7ba1b4cf422ba7a24c05a82a1702e9f7fe",
-      "upstream_bytes": 26388,
+      "upstream_sha256": "20ec166344d9c788428fe9dfbf2433eeebc69268b7a0fe8cb2e90dedadea1d91",
+      "upstream_bytes": 27329,
       "target_rel": "dicts/mc-qieyun-v1/schemes/polyhedron.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 26388,
-      "target_sha256": "72aec4bc3ffe1befa2eed318e5de6c7ba1b4cf422ba7a24c05a82a1702e9f7fe"
+      "target_bytes": 27329,
+      "target_sha256": "20ec166344d9c788428fe9dfbf2433eeebc69268b7a0fe8cb2e90dedadea1d91"
     },
     {
       "id": "dicts/mc-qieyun-v1/schemes/unt.tsv.vfgz",
@@ -1000,13 +1013,13 @@
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/mc-qieyun-v1/words.tsv.gz",
-      "upstream_sha256": "9d9215d700e404e63f85cc42beef3a900b1369e8473825ca62a6bf7b0ee01f42",
-      "upstream_bytes": 12674,
+      "upstream_sha256": "20c56d8d61093fa4ca479854c95f1ef05e2b61a692530112ebfb91bf64bb907a",
+      "upstream_bytes": 12686,
       "target_rel": "dicts/mc-qieyun-v1/words.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 12674,
-      "target_sha256": "9d9215d700e404e63f85cc42beef3a900b1369e8473825ca62a6bf7b0ee01f42"
+      "target_bytes": 12686,
+      "target_sha256": "20c56d8d61093fa4ca479854c95f1ef05e2b61a692530112ebfb91bf64bb907a"
     },
     {
       "id": "dicts/sinitic-dialects-v1/beida-18.tsv.vfgz",
@@ -1026,78 +1039,78 @@
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/cmn-cd.tsv.gz",
-      "upstream_sha256": "0a7f8bfaf27b890708749070e97cacacca4a2facb28ab7844eab17fb8529cbad",
-      "upstream_bytes": 181439,
+      "upstream_sha256": "e5a066176da65cd5a2c9080d6b1cb89d7fd73c94906be023db6c48c0dfc9b4e0",
+      "upstream_bytes": 188125,
       "target_rel": "dicts/sinitic-dialects-v1/cmn-cd.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 181439,
-      "target_sha256": "0a7f8bfaf27b890708749070e97cacacca4a2facb28ab7844eab17fb8529cbad"
+      "target_bytes": 188125,
+      "target_sha256": "e5a066176da65cd5a2c9080d6b1cb89d7fd73c94906be023db6c48c0dfc9b4e0"
     },
     {
       "id": "dicts/sinitic-dialects-v1/hak-mh.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/hak-mh.tsv.gz",
-      "upstream_sha256": "5517e5bcd987d5843943e698bcf0317c0ecedb87ad861515ee483d5b5b8a2d00",
-      "upstream_bytes": 360330,
+      "upstream_sha256": "2686d0d46cdc62bc8ae6919ebf1c96590f41713f3467ebb714d39e3cf0fd4a5e",
+      "upstream_bytes": 371043,
       "target_rel": "dicts/sinitic-dialects-v1/hak-mh.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 360330,
-      "target_sha256": "5517e5bcd987d5843943e698bcf0317c0ecedb87ad861515ee483d5b5b8a2d00"
+      "target_bytes": 371043,
+      "target_sha256": "2686d0d46cdc62bc8ae6919ebf1c96590f41713f3467ebb714d39e3cf0fd4a5e"
     },
     {
       "id": "dicts/sinitic-dialects-v1/manifest.json",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/manifest.json",
-      "upstream_sha256": "542e6648de6a39cab0bbcc47c557b529a5da1d6bc1b69958d09271ad2aa23165",
+      "upstream_sha256": "68a9346a5afcfb04e6925ac6e1effa15871bab4ae40a14705e0d4567b9a59e55",
       "upstream_bytes": 5866,
       "target_rel": "dicts/sinitic-dialects-v1/manifest.json",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
       "target_bytes": 5866,
-      "target_sha256": "542e6648de6a39cab0bbcc47c557b529a5da1d6bc1b69958d09271ad2aa23165"
+      "target_sha256": "68a9346a5afcfb04e6925ac6e1effa15871bab4ae40a14705e0d4567b9a59e55"
     },
     {
       "id": "dicts/sinitic-dialects-v1/nan-tw-itaigi.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/nan-tw-itaigi.tsv.gz",
-      "upstream_sha256": "65e543df8e0ea1b45940a07b3bf7a0b8a4f3195ee9938602d745aa1c7dd6c97c",
-      "upstream_bytes": 906144,
+      "upstream_sha256": "4414711f4afe3ee506f88bcdc31c637bcf16c85c0a22c1322b5f54970ddfc1a9",
+      "upstream_bytes": 931214,
       "target_rel": "dicts/sinitic-dialects-v1/nan-tw-itaigi.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 906144,
-      "target_sha256": "65e543df8e0ea1b45940a07b3bf7a0b8a4f3195ee9938602d745aa1c7dd6c97c"
+      "target_bytes": 931214,
+      "target_sha256": "4414711f4afe3ee506f88bcdc31c637bcf16c85c0a22c1322b5f54970ddfc1a9"
     },
     {
       "id": "dicts/sinitic-dialects-v1/nan-tw-taihoa.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/nan-tw-taihoa.tsv.gz",
-      "upstream_sha256": "1897e744ade5c2cfd80bf51e6f8bc6b08c253e54c02f9c8083a966f6aa5dd414",
-      "upstream_bytes": 1972490,
+      "upstream_sha256": "559869003363400f8f0064a21b0c1087ff6e41005037b8d89b4a8da73aeebc64",
+      "upstream_bytes": 2059583,
       "target_rel": "dicts/sinitic-dialects-v1/nan-tw-taihoa.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 1972490,
-      "target_sha256": "1897e744ade5c2cfd80bf51e6f8bc6b08c253e54c02f9c8083a966f6aa5dd414"
+      "target_bytes": 2059583,
+      "target_sha256": "559869003363400f8f0064a21b0c1087ff6e41005037b8d89b4a8da73aeebc64"
     },
     {
       "id": "dicts/sinitic-dialects-v1/wuu-sh.tsv.vfgz",
       "category": "dictionary",
       "tier": "bundled",
       "upstream_rel": "public/vocal-tract/assets/sinitic-dialects-v1/wuu-sh.tsv.gz",
-      "upstream_sha256": "cfdc0c22bdc12575eab272b7f89108889dcfaf4c6afa58b625a101c7be90af78",
-      "upstream_bytes": 254434,
+      "upstream_sha256": "f52c0c8d94bf26824b9244870ff75522105fa7be6526ab3f452e0d1983f09228",
+      "upstream_bytes": 255578,
       "target_rel": "dicts/sinitic-dialects-v1/wuu-sh.tsv.vfgz",
       "compress_gz": false,
       "license": "See public/licenses/ & sinitic-dialects-attribution.txt",
-      "target_bytes": 254434,
-      "target_sha256": "cfdc0c22bdc12575eab272b7f89108889dcfaf4c6afa58b625a101c7be90af78"
+      "target_bytes": 255578,
+      "target_sha256": "f52c0c8d94bf26824b9244870ff75522105fa7be6526ab3f452e0d1983f09228"
     },
     {
       "id": "dicts/yue-jyutping-v1/chars.tsv.vfgz",
@@ -1481,13 +1494,13 @@
       "category": "license",
       "tier": "bundled",
       "upstream_rel": "public/licenses/beidasinitic-cc-by-4.0.txt",
-      "upstream_sha256": "d44b98c9d1c442e473aa13543fbaf5ba4e125828bc612c01274e5f815413f055",
-      "upstream_bytes": 19048,
+      "upstream_sha256": "945fbcb37deca05bccd7c3ca0e261679f1f5373515504fdbad68f6f3cf6f49b9",
+      "upstream_bytes": 18652,
       "target_rel": "licenses/beidasinitic-cc-by-4.0.txt",
       "compress_gz": false,
       "license": "Attribution",
-      "target_bytes": 19048,
-      "target_sha256": "d44b98c9d1c442e473aa13543fbaf5ba4e125828bc612c01274e5f815413f055"
+      "target_bytes": 18652,
+      "target_sha256": "945fbcb37deca05bccd7c3ca0e261679f1f5373515504fdbad68f6f3cf6f49b9"
     },
     {
       "id": "licenses/cc-by-sa-4.0.txt",
@@ -1873,8 +1886,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 345339,
-      "target_sha256": "f26b8600ba1600b85b51c20eb5ec616c7b481e11f862336bad3dec0fac283839",
+      "target_bytes": 349560,
+      "target_sha256": "b2f82de074f54842644eeded3071a01540ab69f0014c96e3a733c36cf5f3dbf6",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2182,9 +2195,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 81889,
-    "manifest_sha256": "3bd851d28875ee739d5745781860668d1cdefec1cfec5900af368d706f485fdd",
+    "manifest_sha256": "cf2784fffe3f60d2832b0cafb5bc6568925380da39167c1f3174184b18f802e6",
     "file_count": 487,
-    "total_bytes": 42390538
+    "total_bytes": 42402492
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

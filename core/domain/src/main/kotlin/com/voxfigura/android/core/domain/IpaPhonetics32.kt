@@ -595,8 +595,14 @@ object IpaPhonetics32 {
             (p0.contains('\u033a') && p1.contains('\u033b')) ||
             (p0.contains('\u033b') && p1.contains('\u033a'))
 
+    private val REPEATED_ASP_RE = Regex("ʰ{2,}")
+    private val REPEATED_BREATHY_ASP_RE = Regex("ʱ{2,}")
+
+    fun foldRepeatedAspiration(sym: String): String =
+        REPEATED_BREATHY_ASP_RE.replace(REPEATED_ASP_RE.replace(sym, "ʰ"), "ʱ")
+
     fun canonicalizeIpaLookup(sym: String): String {
-        val cleaned = stripIpaToneMarks(sym)
+        val cleaned = foldRepeatedAspiration(stripIpaToneMarks(sym))
         if (cleaned.isEmpty()) return ""
         val s1 = canonicalizeAffricateIpa(cleaned)
         val s2 = resolveVoicingCounterpart(s1)

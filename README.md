@@ -1,6 +1,6 @@
 # VoxFigura-Android
 
-[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.8`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.5`** 编曲钢琴卷帘直接画音符/批量平移/一键消除重叠/监听总音量与草稿自动持久化、高分屏 `60%–130%` 手动缩放、BPM `20–300`、视觉声道重叠微调顺序夹紧与参考锁帧保护及个人词典 `auxUpdatedAt`/`auxTombstones` 跨重启持久备份）。
+[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.9`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.6`** 语音合成舒入声自动等时长/送气保护/强送气 `ʰʰ` 与送气口腔擦音拆分/时间轴塞音分界拖拽、21 套古汉语拟音（含 Polyhedron 2022/2014 双版本）与繁简异体查字补全、剪辑台缺音跳过导出与海报题目直点编辑及端侧重复送气标记折叠）。
 
 - 开源仓库：[https://github.com/Nephelium/VoxFigura-Android](https://github.com/Nephelium/VoxFigura-Android)
 - 上游项目：[https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)
@@ -12,9 +12,9 @@
 - **Core 2.2 端侧神经声学与 C++17 NDK DSP**：
   - `onnxruntime-android`（文件路径 mmap + XNNPACK EP + `EngineSessionManager` 会话 LRU 峰值 ≤ 220 MB）驱动 `Text2Prosody-Lite`、`IPA2Tract-Lite`、`Tract2Area-Proxy`、`Tract2Vox-Lite`、`Vox2Tract-Lite`、`Vox2Align-Lite v2`、`DPDFNet2`、`Vox2Spk-Lite` 与内置 `SwiftF0`，支持擦化元音、双部位协同辅音、清鼻音、圆唇气声元音及女声 `W02` 全套声道与声门守卫。
   - C++17 NDK 原生计算层严格使用 `Float64` 完成 3 阶临界阻尼 `qTA` 递归、64 谐波 NSF、V5-TD-FIR / Wideband / LowCreak 24 kHz 声码器 DSP（含三段式噪声尖峰抑制守卫）、15 组 VoQS 发声态调制及并发 VTL 2.4 纯几何声道求解池。
-- **零漂移 G2P 与词典系统**：嵌入式 QuickJS 单线程沙箱运行 `g2p-core.bundle.js`，离线覆盖普通话、粤语、现代汉语方言（含内置北大《汉语方言词汇》十八方言对比分片）、20 套古汉语拟音（含 2026 `unt` 切韵 RTR 方案）以及英/日/韩/西多语转写；超 60 秒长文本或导入标注自动分段无硬上限流式合成；严禁自内置 `osfans/MCPDict`，支持按需由用户通过系统文件选择器（SAF）只读挂载本地 `.db`/`.apk`（内嵌 `androidx.sqlite:sqlite-bundled` 原生 FTS5 引擎与 v3 学术标音清洗管线，全面兼容新版汉字音典全虚表数据库）。
+- **零漂移 G2P 与词典系统**：嵌入式 QuickJS 单线程沙箱运行 `g2p-core.bundle.js`，离线覆盖普通话、粤语、现代汉语方言（含内置北大《汉语方言词汇》十八方言对比分片）、21 套古汉语拟音（含 2026 `unt` 切韵 RTR 及 Polyhedron 2022/2014 双版本方案）以及英/日/韩/西多语转写；超 60 秒长文本或导入标注自动分段无硬上限流式合成；严禁自内置 `osfans/MCPDict`，支持按需由用户通过系统文件选择器（SAF）只读挂载本地 `.db`/`.apk`（内嵌 `androidx.sqlite:sqlite-bundled` 原生 FTS5 引擎与 v3 学术标音清洗管线，全面兼容新版汉字音典全虚表数据库）。
 
-## 双风味安装包（`v1.1.8`, `versionCode = 11800`）
+## 双风味安装包（`v1.1.9`, `versionCode = 11900`）
 
 | 风味 | 说明 |
 | :--- | :--- |

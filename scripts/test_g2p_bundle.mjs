@@ -104,20 +104,30 @@ assert.deepStrictEqual(
   'catalogOnly beida-18 must return empty per-char results for free-sentence lookup',
 );
 
-// 4. Historical Chinese (20 chronological schemes incl. Zhengzhang, NullI/PBOC & unt 2026 RTR; no experimental schemes)
+// 4. Historical Chinese (21 chronological schemes incl. Zhengzhang, NullI/PBOC, Polyhedron 2022/2014 & unt 2026 RTR; no experimental schemes)
 const zhengLex = await api.g2p.loadHistoricalChineseDictionary('zhengzhang');
 const zhengHits = api.g2p.lookupHistoricalChineseHanRun('天', zhengLex);
 assert.ok(zhengHits && zhengHits.length > 0 && zhengHits[0].length > 0, 'Historical Zhengzhang lookup failed');
 const pbocLex = await api.g2p.loadHistoricalChineseDictionary('pboc');
 const pbocHits = api.g2p.lookupHistoricalChineseHanRun('天', pbocLex);
 assert.ok(pbocHits && pbocHits.length > 0 && pbocHits[0].length > 0, 'Historical NullI (PBOC) lookup failed');
+const poly2022Lex = await api.g2p.loadHistoricalChineseDictionary('polyhedron');
+const poly2022Hits = api.g2p.lookupHistoricalChineseHanRun('天', poly2022Lex);
+assert.ok(poly2022Hits && poly2022Hits.length > 0 && poly2022Hits[0].length > 0, 'Historical Polyhedron 2022 lookup failed');
+const poly2014Lex = await api.g2p.loadHistoricalChineseDictionary('polyhedron-2014');
+const poly2014Hits = api.g2p.lookupHistoricalChineseHanRun('天', poly2014Lex);
+assert.ok(poly2014Hits && poly2014Hits.length > 0 && poly2014Hits[0].length > 0, 'Historical Polyhedron 2014 lookup failed');
 const histSchemes = Array.from(api.g2p.HISTORICAL_CHINESE_SCHEMES);
-assert.strictEqual(histSchemes.length, 20, `Expected 20 historical schemes, got ${histSchemes.length}`);
+assert.strictEqual(histSchemes.length, 21, `Expected 21 historical schemes, got ${histSchemes.length}`);
 const untMeta = histSchemes.find((s) => s.id === 'unt');
 assert.ok(
   untMeta && untMeta.storageKind === 'qieyun' && untMeta.shortLabel.includes('2026') && untMeta.name.includes('RTR'),
   `Unexpected unt metadata: ${JSON.stringify(untMeta)}`,
 );
+const poly2022Meta = histSchemes.find((s) => s.id === 'polyhedron');
+const poly2014Meta = histSchemes.find((s) => s.id === 'polyhedron-2014');
+assert.ok(poly2022Meta && poly2022Meta.name.includes('2022'), `Unexpected polyhedron metadata: ${JSON.stringify(poly2022Meta)}`);
+assert.ok(poly2014Meta && poly2014Meta.name.includes('2014'), `Unexpected polyhedron-2014 metadata: ${JSON.stringify(poly2014Meta)}`);
 assert.ok(!histSchemes.some((s) => s.id === 'yec-en-hua' || s.id === 'beijing-2075'), 'Experimental schemes must be removed');
 const expectedHistAttributions = [
   ['high-tang', ['unt']],
@@ -205,6 +215,13 @@ assert.strictEqual(api.frontend.normalizedPhone('ɔ˓'), 'ɔ\u031c', 'ɔ˓ must 
 for (const tm of ['\u1dc4', '\u1dc5', '\u1dc6', '\u1dc7', '\u1dc8', '\u1dc9']) {
   assert.strictEqual(api.g2p.looksLikeBareIpaToken(`a${tm}`), true, `Expected tone-marked bare IPA token: a${tm}`);
 }
+
+// 8. Phonetics A1 & zh-fold alternate Traditional expansion checks
+assert.strictEqual(api.g2p.parseLanguageBracketTag('【法语】'), 'other', 'Expected 【法语】 bracket tag -> other');
+const fallbackWords = Array.from(api.g2p.zhScriptFallbackWords('着眼点'));
+assert.ok(fallbackWords.includes('著眼點'), `Expected zhScriptFallbackWords('着眼点') to include '著眼點', got: ${JSON.stringify(fallbackWords)}`);
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('pʰʰa')), ['pʰʰ', 'a'], 'Double aspiration pʰʰ must stay single segment');
+assert.strictEqual(api.frontend.phoneTraits('pʰʰ').aspirationLevel, 2, 'Expected aspirationLevel=2 for pʰʰ');
 
 console.log('test_g2p_bundle OK:', JSON.stringify({
   bundleKB: Math.round(bundleCode.length / 1024),

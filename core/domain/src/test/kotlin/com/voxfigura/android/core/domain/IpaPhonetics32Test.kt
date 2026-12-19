@@ -208,6 +208,12 @@ class IpaPhonetics32Test {
         assertEquals("ç", IpaPhonetics32.canonicalizeIpaLookup("ç\u0301"))
         assertEquals("ç", IpaPhonetics32.canonicalizeIpaLookup("ç\u1dc8"))
         assertEquals("a", IpaPhonetics32.cleanM33LookupKey("a\u1dc4"))
+
+        // Repeated aspiration markers fold cleanly to single aspiration for canonical lookup
+        assertEquals("pʰ", IpaPhonetics32.canonicalizeIpaLookup("pʰʰ"))
+        assertEquals("tɕʰ", IpaPhonetics32.canonicalizeIpaLookup("t\u0361ɕʰʰ"))
+        assertEquals("sʰ", IpaPhonetics32.canonicalizeIpaLookup("sʰʰ"))
+        assertEquals("bʱ", IpaPhonetics32.canonicalizeIpaLookup("bʱʱ"))
     }
 
     @Test
