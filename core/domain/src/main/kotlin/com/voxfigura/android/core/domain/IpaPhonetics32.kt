@@ -593,7 +593,9 @@ object IpaPhonetics32 {
         (p0.contains('\u031f') && p1.contains('\u0320')) ||
             (p0.contains('\u0320') && p1.contains('\u031f')) ||
             (p0.contains('\u033a') && p1.contains('\u033b')) ||
-            (p0.contains('\u033b') && p1.contains('\u033a'))
+            (p0.contains('\u033b') && p1.contains('\u033a')) ||
+            (p0.contains('\u0318') && p1.contains('\u0319')) ||
+            (p0.contains('\u0319') && p1.contains('\u0318'))
 
     private val REPEATED_ASP_RE = Regex("ʰ{2,}")
     private val REPEATED_BREATHY_ASP_RE = Regex("ʱ{2,}")

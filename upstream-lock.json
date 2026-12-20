@@ -1,6 +1,6 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "87ac7a078c1320395b47b5679af9476c9eee10b9",
+  "upstream_commit": "5b19a88006f8bfea2519f3aa825fe8ec496ba5f9",
   "upstream_dirty": true,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
@@ -1886,8 +1886,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 357215,
-      "target_sha256": "341ae399e3dcca4971b985d2ef7a4fea4a59bb8281385837630ed8c3c6805c92",
+      "target_bytes": 357432,
+      "target_sha256": "a9181ceeaa4e43037f27c97877cee0b6b5ef991ef491042750efcd0e0301c38f",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2195,9 +2195,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 82066,
-    "manifest_sha256": "0ed888c724f01b3e1dd43ae778388f7e50d23f360dd6d28aa6a9c9afeff479b8",
+    "manifest_sha256": "424ca84bcb62b88dfeccacc4c7dc4d2f69b5d0dcc45dbbdab4072e32af188348",
     "file_count": 488,
-    "total_bytes": 42496249
+    "total_bytes": 42577214
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

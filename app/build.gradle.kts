@@ -27,8 +27,8 @@ android {
         applicationId = "com.voxfigura.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12000
-        versionName = "1.1.10"
+        versionCode = 12100
+        versionName = "1.1.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

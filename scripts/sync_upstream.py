@@ -472,6 +472,20 @@ def sync_public_web(upstream: Path, lock: dict) -> None:
         shutil.rmtree(raw_dist)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
+    untracked_public: set[str] = set()
+    try:
+        untracked_out = subprocess.check_output(
+            ["git", "-C", str(upstream), "ls-files", "--others", "--exclude-standard", "public/"],
+            text=True,
+            encoding="utf-8",
+        )
+        for line in untracked_out.splitlines():
+            clean = line.strip().replace("\\", "/")
+            if clean.startswith("public/"):
+                untracked_public.add(clean[len("public/"):])
+    except Exception:
+        pass
+
     env = os.environ.copy()
     env["VITE_CACHE_DIR"] = str(cache_dir)
     subprocess.check_call(
@@ -500,7 +514,7 @@ def sync_public_web(upstream: Path, lock: dict) -> None:
         if not src.is_file():
             continue
         rel = src.relative_to(raw_dist).as_posix()
-        if not should_include_web_file(rel):
+        if rel in untracked_public or not should_include_web_file(rel):
             continue
         dst = web_dst / rel
         if src.suffix.lower() in (".html", ".js", ".mjs", ".css", ".json"):

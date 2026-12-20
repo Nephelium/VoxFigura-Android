@@ -1,6 +1,6 @@
 # VoxFigura-Android
 
-[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.10`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.7`** 普通话 UntPhesoca 儿化与非儿化词典、Praat 风格宽带语谱图轨与自定义轨道折叠排序、音素序列倒放与纯空白静音段插入、长参考音色居中截取 30 s 与按需合成 WAV 导出修复、剪辑台默认双声道重叠/空轨塌缩修复与声形海报标题字号滑杆，以及端侧 `ʊ˞ᶹ` 唇齿化上标特征对齐）。
+[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.11`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.8`** 声乐编曲台分级辅音抢拍规则、非破坏性入声韵尾上下文处理规则、区分入声塞尾与非入声韵尾的自然歌唱时长、塞音/塞擦音音素边界拖拽修复、全站空格键原地暂停续播与选区内播放交互、清理编曲残留手动送气/擦音设置，以及端侧 `ATR/RTR` 反向舌根附加符塞擦音切分保护）。
 
 - 开源仓库：[https://github.com/Nephelium/VoxFigura-Android](https://github.com/Nephelium/VoxFigura-Android)
 - 上游项目：[https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)
@@ -14,7 +14,7 @@
   - C++17 NDK 原生计算层严格使用 `Float64` 完成 3 阶临界阻尼 `qTA` 递归、64 谐波 NSF、V5-TD-FIR / Wideband / LowCreak 24 kHz 声码器 DSP（含三段式噪声尖峰抑制守卫）、15 组 VoQS 发声态调制及并发 VTL 2.4 纯几何声道求解池。
 - **零漂移 G2P 与词典系统**：嵌入式 QuickJS 单线程沙箱运行 `g2p-core.bundle.js`，离线覆盖普通话、粤语、现代汉语方言（含内置北大《汉语方言词汇》十八方言对比分片）、21 套古汉语拟音（含 2026 `unt` 切韵 RTR 及 Polyhedron 2022/2014 双版本方案）以及英/日/韩/西多语转写；超 60 秒长文本或导入标注自动分段无硬上限流式合成；严禁自内置 `osfans/MCPDict`，支持按需由用户通过系统文件选择器（SAF）只读挂载本地 `.db`/`.apk`（内嵌 `androidx.sqlite:sqlite-bundled` 原生 FTS5 引擎与 v3 学术标音清洗管线，全面兼容新版汉字音典全虚表数据库）。
 
-## 双风味安装包（`v1.1.10`, `versionCode = 12000`）
+## 双风味安装包（`v1.1.11`, `versionCode = 12100`）
 
 | 风味 | 说明 |
 | :--- | :--- |

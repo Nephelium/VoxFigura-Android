@@ -236,6 +236,10 @@ const erhuaSplitOverride = api.g2p.reviewText('花儿', 'UntPhesoca严', cmu, ne
 });
 assert.strictEqual(erhuaSplitOverride.length, 2, `Expected erhuaOverrides=false to split 花儿: ${JSON.stringify(erhuaSplitOverride)}`);
 
+// 10. ATR/RTR opposite tongue-root modifiers must not merge untied affricates
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('t\u0318s\u0319')), ['t\u0318', 's\u0319'], 'Opposite ATR/RTR must split t̘s̙');
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('t\u0318s\u0318')), ['t\u0318s\u0318'], 'Matching ATR should keep t̘s̘ merged');
+
 console.log('test_g2p_bundle OK:', JSON.stringify({
   bundleKB: Math.round(bundleCode.length / 1024),
   mandarin: zhIpa,

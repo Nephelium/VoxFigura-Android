@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-20T15:05:00+08:00",
+  "updated_at": "2026-12-21T01:12:00+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.10",
-      "version_code": 12000,
-      "released_at": "2026-12-20",
-      "title": "VoxFigura Android v1.1.10",
-      "notes_markdown": "- 同步上游 v1.1.7 语音合成与多轨时间轴升级：默认普通话转写会自动识别常见儿化词（内置非儿化词例外表），按 UntPhesoca 宽/严规则合成带卷舌色彩的儿化韵母（同步补齐引擎侧 `ʊ˞ᶹ` 圆唇/唇齿儿化特征），音标下方可逐项切换或点「全部拆分」切回两字分开读；多轨时间轴新增 Praat 风格宽带语谱图（带频率刻度与光标读数，可拉高并随横向滚动同步），各轨道可单独隐藏、折叠收起或上下拖动调换顺序；音素批处理新增「倒放选中音素」，手动插入停顿改为插入纯空白间隔（无 `[sil]` 音素块，支持拖拽/双击改时长并整体顺移后续音节与锚点）\n- 参考音色与 WAV 导出修复：Kotlin 端 `AudioFrontend16kImpl`、`M27ApiRoutes` 与 `VtlApiRoutes` 新增 30 s 超长参考音色居中截取（过短给出明确提示）；发送到剪辑后保留已合成音频，打开导出弹窗即使试听缓冲已清空也会按当前音标和音色现算下载 16 位 WAV（声道重建页也支持直接导出载入音频）\n- 剪辑工作台修复与海报字号调节：`V0` 声形海报属性面板新增右侧标题字号滑杆（`50%–160%`），兼容竖排汉字与横转英文并同步预览/热区/视频导出；修复首次发送到剪辑出现双声道重叠与多余副轨（自动替换占位内容从 `00:00` 落入 `A1/V1` 主轨、朗读默认隐藏冗余字幕），以及删光全部片段后时间轴挤成一条的问题；手机端窄轨道头隐藏拖拽把手防止文字挤压（保留「轨道」弹层排序）",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.10-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.10",
+      "version": "1.1.11",
+      "version_code": 12100,
+      "released_at": "2026-12-21",
+      "title": "VoxFigura Android v1.1.11",
+      "notes_markdown": "- 同步上游 v1.1.8 声乐编曲台升级：「辅音抢拍」升级为可按音类配置的弹出规则面板（内置关闭 / 仅清音 / 清音 + 浊塞与浊塞擦 / 全部辅音不含介音四组预设，独立勾选清浊塞音/塞擦音/擦音/响音/介音并实时统计音节数）；新增非破坏性「入声韵尾」处理规则面板（默认保留 / 歌唱顺口 / 全部省略三组预设，支持按紧接辅音/元音/句末分别配置并区分口腔塞尾与喉塞尾，默认避开上古汉语上声 `-ʔ` 与外语塞音尾）\n- 自然韵尾时长与边界拖拽修复：区分入声塞尾（24–65 ms）与开尾/鼻尾/流音/擦音韵尾的歌唱时值（长音突破旧版 180 ms 上限并保持主元音主导）；修复编曲中塞音与塞擦音音素边界按当前宽度锁死导致只能右拉不能左缩的问题，改为物理刚性下限（不送气 11 ms、送气 16 ms）并补齐拖拽实时宽度预览；移除编曲页残留的手动送气/擦音设置下拉框并优化钢琴卷帘白键标注避让黑键\n- 全站播放交互与端侧对齐加固：统一声乐编曲台、语音合成、声道动态重建、发声调音台、发音探索等页面的空格键原地暂停/续播与选区内播放交互，同步更新三语使用指南；安卓端 Kotlin `IpaPhonetics32` 与 `test_g2p_bundle` 补齐 `ATR/RTR` 反向舌根附加符（`◌̘ / ◌̙`）塞擦音防误合并保护，编曲新增弹层复用 `.equalize-popover` 自动继承移动端避让与系统返回键关闭",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.11-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.11",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 228497558
+      "size_bytes": 228521702
     },
     "lite": {
-      "version": "1.1.10",
-      "version_code": 12000,
-      "released_at": "2026-12-20",
-      "title": "VoxFigura Android Lite v1.1.10",
-      "notes_markdown": "- 同步上游 v1.1.7 语音合成与多轨时间轴升级：默认普通话转写会自动识别常见儿化词（内置非儿化词例外表），按 UntPhesoca 宽/严规则合成带卷舌色彩的儿化韵母（同步补齐引擎侧 `ʊ˞ᶹ` 圆唇/唇齿儿化特征），音标下方可逐项切换或点「全部拆分」切回两字分开读；多轨时间轴新增 Praat 风格宽带语谱图（带频率刻度与光标读数，可拉高并随横向滚动同步），各轨道可单独隐藏、折叠收起或上下拖动调换顺序；音素批处理新增「倒放选中音素」，手动插入停顿改为插入纯空白间隔（无 `[sil]` 音素块，支持拖拽/双击改时长并整体顺移后续音节与锚点）\n- 参考音色与 WAV 导出修复：Kotlin 端 `AudioFrontend16kImpl`、`M27ApiRoutes` 与 `VtlApiRoutes` 新增 30 s 超长参考音色居中截取（过短给出明确提示）；发送到剪辑后保留已合成音频，打开导出弹窗即使试听缓冲已清空也会按当前音标和音色现算下载 16 位 WAV（声道重建页也支持直接导出载入音频）\n- 剪辑工作台修复与海报字号调节：`V0` 声形海报属性面板新增右侧标题字号滑杆（`50%–160%`），兼容竖排汉字与横转英文并同步预览/热区/视频导出；修复首次发送到剪辑出现双声道重叠与多余副轨（自动替换占位内容从 `00:00` 落入 `A1/V1` 主轨、朗读默认隐藏冗余字幕），以及删光全部片段后时间轴挤成一条的问题；手机端窄轨道头隐藏拖拽把手防止文字挤压（保留「轨道」弹层排序）",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.10-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.10",
+      "version": "1.1.11",
+      "version_code": 12100,
+      "released_at": "2026-12-21",
+      "title": "VoxFigura Android Lite v1.1.11",
+      "notes_markdown": "- 同步上游 v1.1.8 声乐编曲台升级：「辅音抢拍」升级为可按音类配置的弹出规则面板（内置关闭 / 仅清音 / 清音 + 浊塞与浊塞擦 / 全部辅音不含介音四组预设，独立勾选清浊塞音/塞擦音/擦音/响音/介音并实时统计音节数）；新增非破坏性「入声韵尾」处理规则面板（默认保留 / 歌唱顺口 / 全部省略三组预设，支持按紧接辅音/元音/句末分别配置并区分口腔塞尾与喉塞尾，默认避开上古汉语上声 `-ʔ` 与外语塞音尾）\n- 自然韵尾时长与边界拖拽修复：区分入声塞尾（24–65 ms）与开尾/鼻尾/流音/擦音韵尾的歌唱时值（长音突破旧版 180 ms 上限并保持主元音主导）；修复编曲中塞音与塞擦音音素边界按当前宽度锁死导致只能右拉不能左缩的问题，改为物理刚性下限（不送气 11 ms、送气 16 ms）并补齐拖拽实时宽度预览；移除编曲页残留的手动送气/擦音设置下拉框并优化钢琴卷帘白键标注避让黑键\n- 全站播放交互与端侧对齐加固：统一声乐编曲台、语音合成、声道动态重建、发声调音台、发音探索等页面的空格键原地暂停/续播与选区内播放交互，同步更新三语使用指南；安卓端 Kotlin `IpaPhonetics32` 与 `test_g2p_bundle` 补齐 `ATR/RTR` 反向舌根附加符（`◌̘ / ◌̙`）塞擦音防误合并保护，编曲新增弹层复用 `.equalize-popover` 自动继承移动端避让与系统返回键关闭",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.11-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.11",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 73105575
+      "size_bytes": 73129771
     }
   }
 }

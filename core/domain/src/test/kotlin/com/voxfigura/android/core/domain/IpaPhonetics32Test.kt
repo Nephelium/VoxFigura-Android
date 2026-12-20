@@ -121,6 +121,10 @@ class IpaPhonetics32Test {
         // Non-affricate coarticulated stops must preserve tie bars
         assertEquals("k\u0361p", IpaPhonetics32.canonicalizeAffricateIpa("k\u0361p"))
         assertEquals("ɡ\u0361b", IpaPhonetics32.canonicalizeAffricateIpa("ɡ\u0361b"))
+
+        // Opposite ATR/RTR tongue-root modifiers must not merge across tie bar
+        assertEquals("t\u0318\u0361s\u0319", IpaPhonetics32.canonicalizeAffricateIpa("t\u0318\u0361s\u0319"))
+        assertEquals("t\u0319\u0361s\u0318", IpaPhonetics32.canonicalizeAffricateIpa("t\u0319\u0361s\u0318"))
     }
 
     @Test
