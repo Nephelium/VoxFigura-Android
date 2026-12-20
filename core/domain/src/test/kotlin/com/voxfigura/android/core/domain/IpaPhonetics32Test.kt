@@ -217,6 +217,17 @@ class IpaPhonetics32Test {
     }
 
     @Test
+    fun labiodentalSuperscriptErhuaFuFeaturesMatchUpstream() {
+        val baseFeat = IpaPhonetics32.ipaToPhonFeatures32("ʊ˞")
+        val broadFu = IpaPhonetics32.ipaToPhonFeatures32("ʊ˞ᶹ")
+        val narrowFu = IpaPhonetics32.ipaToPhonFeatures32("ʊ̜˞ᶹ")
+        assertTrue("Expected broad ʊ˞ᶹ feature[6] >= 0.8, got ${broadFu[6]}", broadFu[6] >= 0.8f)
+        assertTrue("Expected narrow ʊ̜˞ᶹ feature[6] >= 0.8, got ${narrowFu[6]}", narrowFu[6] >= 0.8f)
+        assertTrue("Expected broad ʊ˞ᶹ feature[20] > 0.5, got ${broadFu[20]}", broadFu[20] > 0.5f)
+        assertEquals(baseFeat[21], broadFu[21], 1e-4f)
+    }
+
+    @Test
     fun fricativizedVowelsDoublyArticulatedAndBreathyNasalRulesMatchUpstream() {
         val fvTie = IpaPhonetics32.parseFricativizedVowel("i\u0361ʝ")
         assertTrue(fvTie != null)

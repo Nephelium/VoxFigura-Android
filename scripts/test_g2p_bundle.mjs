@@ -223,6 +223,19 @@ assert.ok(fallbackWords.includes('著眼點'), `Expected zhScriptFallbackWords('
 assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('pʰʰa')), ['pʰʰ', 'a'], 'Double aspiration pʰʰ must stay single segment');
 assert.strictEqual(api.frontend.phoneTraits('pʰʰ').aspirationLevel, 2, 'Expected aspirationLevel=2 for pʰʰ');
 
+// 9. Mandarin UntPhesoca erhua & non-erhua lexicon checks
+assert.ok(api.g2p.mandarinNonErhuaMeta && api.g2p.mandarinNonErhuaMeta.nonErhuaEndingCount > 0, 'mandarinNonErhuaMeta must be populated');
+const erhuaFlower = api.g2p.reviewText('花儿', 'UntPhesoca严', cmu, new Map(), undefined, { erhuaMode: 'unt' });
+assert.strictEqual(erhuaFlower.length, 1, `Expected 花儿 to merge under erhuaMode=unt: ${JSON.stringify(erhuaFlower)}`);
+assert.strictEqual(erhuaFlower[0].erhua, true, 'Expected 花儿 row.erhua === true');
+const erhuaDaughter = api.g2p.reviewText('女儿', 'UntPhesoca严', cmu, new Map(), undefined, { erhuaMode: 'unt' });
+assert.strictEqual(erhuaDaughter.length, 2, `Expected 女儿 to stay split under erhuaMode=unt: ${JSON.stringify(erhuaDaughter)}`);
+const erhuaSplitOverride = api.g2p.reviewText('花儿', 'UntPhesoca严', cmu, new Map(), undefined, {
+  erhuaMode: 'unt',
+  erhuaOverrides: { [erhuaFlower[0].erhuaPairKey]: false },
+});
+assert.strictEqual(erhuaSplitOverride.length, 2, `Expected erhuaOverrides=false to split 花儿: ${JSON.stringify(erhuaSplitOverride)}`);
+
 console.log('test_g2p_bundle OK:', JSON.stringify({
   bundleKB: Math.round(bundleCode.length / 1024),
   mandarin: zhIpa,

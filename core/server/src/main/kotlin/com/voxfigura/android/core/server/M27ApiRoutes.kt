@@ -239,7 +239,10 @@ internal fun Route.registerM27ApiRoutes(
         } catch (_: Exception) {
             return null to null
         }
-        val pcm16 = AudioFrontend16kImpl.resampleMono(decoded.samples, decoded.sampleRateHz, 16000)
+        val pcm16 = AudioFrontend16kImpl.trimCenteredMaxDuration16k(
+            AudioFrontend16kImpl.resampleMono(decoded.samples, decoded.sampleRateHz, 16000),
+            AudioFrontend16kImpl.MAX_SPEAKER_REF_DURATION_SEC,
+        )
         val emb = services.vox2SpkEncoder?.let { enc ->
             runCatching {
                 if (pcm16.size >= 8000) withContext(heavyDispatcher) { enc.extractEmbedding(pcm16) } else null

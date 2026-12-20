@@ -593,7 +593,10 @@ internal fun Route.registerVtlApiRoutes(
             return null
         }
         val pcm16 = withContext(Dispatchers.Default) {
-            AudioFrontend16kImpl.resampleMono(decoded.samples, decoded.sampleRateHz, 16000)
+            AudioFrontend16kImpl.trimCenteredMaxDuration16k(
+                AudioFrontend16kImpl.resampleMono(decoded.samples, decoded.sampleRateHz, 16000),
+                AudioFrontend16kImpl.MAX_SPEAKER_REF_DURATION_SEC,
+            )
         }
         return services.vox2SpkEncoder?.let { enc ->
             runCatching {

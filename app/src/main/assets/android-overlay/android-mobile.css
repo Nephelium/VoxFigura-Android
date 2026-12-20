@@ -2738,7 +2738,8 @@ html.vf-android-phone .rt-body-scroll {
   width: 100% !important;
 }
 
-.vf-android-phone .rt-hdr-top > span.muted {
+.vf-android-phone .rt-hdr-top > span.muted,
+.vf-android-phone .rt-hdr-top > .rt-drag-grip {
   display: none !important;
 }
 

@@ -53,7 +53,7 @@ object IpaPhonetics32 {
             "\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346" +
             "\u0347\u0348\u0351\u0357" +
             "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ʴːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ" +
-            "ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡ"
+            "ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡᶹ"
         ).toSet()
 
     private val FRICATIVE_SUPERSCRIPT_MAP: Map<Char, String> = mapOf(

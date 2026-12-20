@@ -111,6 +111,24 @@ class AudioFrontend16kImplTest {
         assertTrue(resampled24k.all { it.isFinite() })
     }
 
+    @Test
+    fun trimCenteredMaxDuration16k_keepsCentered30sWindow() {
+        val sr = 16_000
+        val total = (39.2 * sr).toInt()
+        val maxLen = 30 * sr
+        val start = (total - maxLen) / 2
+        val wav = FloatArray(total) { i ->
+            if (i in start until (start + maxLen)) 0.25f else 0.02f
+        }
+        val trimmed = AudioFrontend16kImpl.trimCenteredMaxDuration16k(wav, 30.0)
+        assertEquals(maxLen, trimmed.size)
+        assertEquals(0.25f, trimmed.first(), 1e-6f)
+        assertEquals(0.25f, trimmed.last(), 1e-6f)
+
+        val shortWav = FloatArray(sr) { 0.1f }
+        assertTrue(AudioFrontend16kImpl.trimCenteredMaxDuration16k(shortWav, 30.0) === shortWav)
+    }
+
     private fun buildPcm16Wav(sampleRate: Int, channels: Int, samples: ShortArray): ByteArray {
         val dataBytes = samples.size * 2
         val baos = ByteArrayOutputStream(44 + dataBytes)

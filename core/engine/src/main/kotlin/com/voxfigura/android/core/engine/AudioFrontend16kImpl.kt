@@ -26,6 +26,22 @@ object AudioFrontend16kImpl {
     const val SAMPLE_RATE_24K = 24_000
     const val SAMPLE_RATE_48K = 48_000
     const val HOP_SAMPLES_16K = 320
+    const val MAX_SPEAKER_REF_DURATION_SEC = 30.0
+
+    /**
+     * Center-crops a 16 kHz speaker reference waveform to at most [maxDurationSec] seconds,
+     * matching upstream `onnx_frontends.load_audio_16k(..., allow_truncate=True)`.
+     */
+    fun trimCenteredMaxDuration16k(
+        pcm16k: FloatArray,
+        maxDurationSec: Double = MAX_SPEAKER_REF_DURATION_SEC,
+    ): FloatArray {
+        if (!maxDurationSec.isFinite() || maxDurationSec <= 0.0) return pcm16k
+        val maxSamples = (maxDurationSec * SAMPLE_RATE_16K).roundToInt()
+        if (maxSamples <= 0 || pcm16k.size <= maxSamples) return pcm16k
+        val start = (pcm16k.size - maxSamples) / 2
+        return pcm16k.copyOfRange(start, start + maxSamples)
+    }
     private const val FFT_SIZE = 1024
     private const val WINDOW_LENGTH = 640
     private const val SPECTRUM_BINS = FFT_SIZE / 2 + 1
