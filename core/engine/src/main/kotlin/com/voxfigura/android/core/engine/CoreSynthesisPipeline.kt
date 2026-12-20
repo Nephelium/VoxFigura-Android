@@ -62,11 +62,160 @@ object HighF0ModalGuard {
     const val START_HZ = 330f
     const val FULL_HZ = 390f
     const val CAP_HZ = 200.0
+    const val TRACT_START_HZ = 390f
+    const val TRACT_FULL_HZ = 560f
+    const val TRACT_BRIDGE_MAX_FRAMES = 12
 
     fun weight(f0Hz: Float): Float {
         if (f0Hz <= START_HZ) return 0f
         val u = ((f0Hz - START_HZ) / (FULL_HZ - START_HZ)).coerceIn(0f, 1f)
         return 0.5f * (1f - cos(Math.PI * u).toFloat())
+    }
+
+    fun tractWeight(f0Hz: Float): Float {
+        if (f0Hz <= TRACT_START_HZ) return 0f
+        val u = ((f0Hz - TRACT_START_HZ) / max(1f, TRACT_FULL_HZ - TRACT_START_HZ)).coerceIn(0f, 1f)
+        return 0.5f * (1f - cos(Math.PI * u).toFloat())
+    }
+
+    /**
+     * Exact 1:1 mirror of upstream `keyframe_lite.py::_bridge_high_f0_for_tract_guard`.
+     * Computes smooth local F0 (Hz) for supraglottal tract anchoring across short voiceless consonants
+     * while treating explicitly VoQS/locked voiced frames as 0 Hz barriers.
+     */
+    fun bridgeHighF0ForTractGuard(
+        f0Hz: FloatArray,
+        voicedIn: FloatArray,
+        unmarked: BooleanArray,
+        maxBridgeFrames: Int = TRACT_BRIDGE_MAX_FRAMES,
+    ): FloatArray {
+        val n = min(f0Hz.size, min(voicedIn.size, unmarked.size))
+        val f0Tract = FloatArray(n)
+        if (n == 0) return f0Tract
+        val voicedIdx = IntArray(n)
+        var voicedCount = 0
+        val f0VoicedVal = FloatArray(n)
+        for (t in 0 until n) {
+            val vVal = if (unmarked[t]) f0Hz[t] else 0f
+            f0VoicedVal[t] = vVal
+            if (voicedIn[t] > 0.5f) {
+                voicedIdx[voicedCount++] = t
+                f0Tract[t] = vVal
+            }
+        }
+        if (voicedCount == 0) return f0Tract
+
+        val maxSpan = 2 * maxBridgeFrames
+        var rPtr = 0
+        for (t in 0 until n) {
+            if (voicedIn[t] > 0.5f) {
+                while (rPtr < voicedCount && voicedIdx[rPtr] <= t) rPtr++
+                continue
+            }
+            while (rPtr < voicedCount && voicedIdx[rPtr] < t) rPtr++
+            val lPtr = rPtr - 1
+            val hasL = lPtr >= 0
+            val hasR = rPtr < voicedCount
+            val lIdx = if (hasL) voicedIdx[lPtr] else -1
+            val rIdx = if (hasR) voicedIdx[rPtr] else -1
+            val dl = if (hasL) t - lIdx else maxBridgeFrames + 1
+            val dr = if (hasR) rIdx - t else maxBridgeFrames + 1
+            if (hasL && hasR && (rIdx - lIdx) <= maxSpan) {
+                val alpha = (t - lIdx).toDouble() / (rIdx - lIdx).toDouble()
+                f0Tract[t] = ((1.0 - alpha) * f0VoicedVal[lIdx].toDouble() + alpha * f0VoicedVal[rIdx].toDouble()).toFloat()
+            } else if (hasL && dl <= maxBridgeFrames) {
+                val decay = 0.5 * (1.0 + cos(Math.PI * dl.toDouble() / maxBridgeFrames.toDouble()))
+                f0Tract[t] = (f0VoicedVal[lIdx].toDouble() * decay).toFloat()
+            } else if (hasR && dr <= maxBridgeFrames) {
+                val decay = 0.5 * (1.0 + cos(Math.PI * dr.toDouble() / maxBridgeFrames.toDouble()))
+                f0Tract[t] = (f0VoicedVal[rIdx].toDouble() * decay).toFloat()
+            }
+        }
+        return f0Tract
+    }
+
+    /**
+     * Exact 1:1 mirror of upstream `keyframe_lite.py::_predict_ipa2tract_m33_modal_guarded` merge logic:
+     * blends source dims (20..32) above 330..390 Hz and supraglottal tract geometry (0..19) above
+     * 390..560 Hz using the shared 200 Hz modal-F0 pass while preserving explicit user tract / LH / VoQS locks.
+     */
+    fun mergeModalAndTractOutputs(
+        outBaseNorm: FloatArray,
+        outModalNorm: FloatArray,
+        pinMask33: FloatArray,
+        f0Hz: FloatArray,
+        voicedIn: FloatArray,
+        voLk50: FloatArray?,
+        prLk50: FloatArray?,
+        tractLk50Flat17: FloatArray?,
+        anchor50: BooleanArray?,
+        tCount: Int,
+    ): FloatArray {
+        val srcPinMax = FloatArray(tCount)
+        val unmarked = BooleanArray(tCount)
+        val tractEligible = BooleanArray(tCount)
+        for (t in 0 until tCount) {
+            val base = t * 33
+            var maxSrcPin = 0f
+            for (c in 21 until 33) {
+                val p = pinMask33[base + c]
+                if (p > maxSrcPin) maxSrcPin = p
+            }
+            srcPinMax[t] = maxSrcPin
+            val freeVoAndAnchor = (voLk50 == null || voLk50[t] <= 1e-3f) &&
+                (anchor50 == null || !anchor50[t])
+            unmarked[t] = voicedIn[t] > 0.5f && maxSrcPin <= 0.05f && freeVoAndAnchor
+            tractEligible[t] = !(voicedIn[t] > 0.5f && maxSrcPin > 0.05f) && freeVoAndAnchor
+        }
+
+        val merged = outBaseNorm.copyOf()
+        for (t in 0 until tCount) {
+            if (unmarked[t] && f0Hz[t] > START_HZ) {
+                val wSrc = weight(f0Hz[t])
+                val base = t * 33
+                val prFree = pinMask33[base + 20] <= 0.05f && (prLk50 == null || prLk50[t] <= 1e-3f)
+                val wPr = if (prFree) wSrc else 0f
+                merged[base + 20] = (1f - wPr) * outBaseNorm[base + 20] + wPr * outModalNorm[base + 20]
+                for (c in 21 until 33) {
+                    merged[base + c] = (1f - wSrc) * outBaseNorm[base + c] + wSrc * outModalNorm[base + c]
+                }
+            }
+        }
+
+        val f0Tract = bridgeHighF0ForTractGuard(f0Hz, voicedIn, unmarked)
+        val needTractGuard = (0 until tCount).any { t -> tractEligible[t] && f0Tract[t] > TRACT_START_HZ }
+        if (needTractGuard) {
+            for (t in 0 until tCount) {
+                if (!tractEligible[t] || f0Tract[t] <= TRACT_START_HZ) continue
+                val wTr = tractWeight(f0Tract[t])
+                if (wTr <= 0f) continue
+                val base = t * 33
+                var lkMax = 0f
+                if (tractLk50Flat17 != null) {
+                    val lkOff = t * 17
+                    for (c in 0 until 17) {
+                        val lk = tractLk50Flat17[lkOff + c].coerceIn(0f, 1f)
+                        if (lk > lkMax) lkMax = lk
+                        val wDim = wTr * (1f - lk)
+                        merged[base + c] = (1f - wDim) * outBaseNorm[base + c] + wDim * outModalNorm[base + c]
+                    }
+                } else {
+                    for (c in 0 until 17) {
+                        merged[base + c] = (1f - wTr) * outBaseNorm[base + c] + wTr * outModalNorm[base + c]
+                    }
+                }
+                for (c in 17..18) {
+                    val rootLocked = tractLk50Flat17 != null && pinMask33[base + c] > 0.05f && lkMax > 1e-3f
+                    val freeRoot = if (rootLocked) 1f - lkMax else 1f
+                    val wDim = wTr * freeRoot
+                    merged[base + c] = (1f - wDim) * outBaseNorm[base + c] + wDim * outModalNorm[base + c]
+                }
+                if (pinMask33[base + 19] <= 0.05f) {
+                    merged[base + 19] = (1f - wTr) * outBaseNorm[base + 19] + wTr * outModalNorm[base + 19]
+                }
+            }
+        }
+        return merged
     }
 }
 
@@ -1221,6 +1370,11 @@ class CoreSynthesisPipeline(
             tCount = n50,
             anchorPrefix = ipaAnchorPrefix,
         )
+        val tractLk50Flat17 = FloatArray(n50 * 17) { idx ->
+            val t = idx / 17
+            val c = idx % 17
+            locks200[sample[t] * 27 + c]
+        }
         val m33NormOut = runIpa2TractWithHighF0Guard(
             ipa2TractFile = ipa2TractFile,
             cond108 = cond108,
@@ -1231,6 +1385,8 @@ class CoreSynthesisPipeline(
             voicedIn = voicedIn,
             allowGuard = true,
             voLk50 = voLk50,
+            prLk50 = prLk50,
+            tractLk50Flat17 = tractLk50Flat17,
             anchor50 = anchor50,
             tCount = n50,
             anchorPrefix = ipaAnchorPrefix,
@@ -1512,6 +1668,8 @@ class CoreSynthesisPipeline(
         voicedIn: FloatArray,
         allowGuard: Boolean,
         voLk50: FloatArray?,
+        prLk50: FloatArray? = null,
+        tractLk50Flat17: FloatArray? = null,
         anchor50: BooleanArray?,
         tCount: Int,
         anchorPrefix: Ipa2TractAnchorPrefix? = null,
@@ -1547,25 +1705,18 @@ class CoreSynthesisPipeline(
             tCount = tCount,
             anchorPrefix = modalAnchorPrefix,
         )
-        return FloatArray(tCount * 33).also { merged ->
-            System.arraycopy(outBaseNorm, 0, merged, 0, merged.size)
-            for (t in 0 until tCount) {
-                val srcPinMax = (21 until 33).maxOf { pinMask33[t * 33 + it] }
-                val unmarked = voicedIn[t] > 0.5f &&
-                    srcPinMax <= 0.05f &&
-                    (voLk50 == null || voLk50[t] <= 1e-3f) &&
-                    (anchor50 == null || !anchor50[t])
-                if (unmarked && f0Hz[t] > HighF0ModalGuard.START_HZ) {
-                    val wSrc = HighF0ModalGuard.weight(f0Hz[t])
-                    val wPr = if (pinMask33[t * 33 + 20] <= 0.05f) wSrc else 0f
-                    val base = t * 33
-                    merged[base + 20] = (1f - wPr) * outBaseNorm[base + 20] + wPr * outModalNorm[base + 20]
-                    for (c in 21 until 33) {
-                        merged[base + c] = (1f - wSrc) * outBaseNorm[base + c] + wSrc * outModalNorm[base + c]
-                    }
-                }
-            }
-        }
+        return HighF0ModalGuard.mergeModalAndTractOutputs(
+            outBaseNorm = outBaseNorm,
+            outModalNorm = outModalNorm,
+            pinMask33 = pinMask33,
+            f0Hz = f0Hz,
+            voicedIn = voicedIn,
+            voLk50 = voLk50,
+            prLk50 = prLk50,
+            tractLk50Flat17 = tractLk50Flat17,
+            anchor50 = anchor50,
+            tCount = tCount,
+        )
     }
 
     private fun computeProtectionWeights(

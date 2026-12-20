@@ -140,6 +140,15 @@ HOST_EXPORT void host_apply_v5_noise_spike_guard_24k(
     for (size_t i = 0; i < res.size(); ++i) out_nlm[i] = res[i];
 }
 
+HOST_EXPORT void host_compute_high_f0_consonant_gates(
+    const float* h_flux_100, const float* nlm_p_out, const double* v_100,
+    int frames, float* out_cons_prot, float* out_steady_w
+) {
+    auto res = voxfigura::computeHighF0ConsonantGates100Hz(h_flux_100, nlm_p_out, v_100, frames);
+    for (size_t i = 0; i < res.consProt.size(); ++i) out_cons_prot[i] = res.consProt[i];
+    for (size_t i = 0; i < res.steadyW.size(); ++i) out_steady_w[i] = res.steadyW[i];
+}
+
 HOST_EXPORT void host_v5_post(
     const float* m33_norm, const float* voiced, const float* f0_hz, int T, int frames,
     const float* exc_lm, const float* exc_cos, const float* exc_sin,
@@ -321,6 +330,7 @@ def setup_ctypes(lib: C.CDLL) -> None:
     lib.host_build_high_f0_probe.argtypes = [f32p, f32p, f32p, C.c_int, f32p]
     lib.host_apply_low_f0_anchor.argtypes = [f32p, f32p, f32p, f32p, C.c_int, C.c_int, f32p]
     lib.host_apply_v5_noise_spike_guard_24k.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p]
+    lib.host_compute_high_f0_consonant_gates.argtypes = [f32p, f32p, f64p, C.c_int, f32p, f32p]
     lib.host_v5_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p]
     lib.host_v5_wide_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p, f32p, f32p, f32p, C.c_int, C.c_void_p, f32p]
     lib.host_phonation_morph.argtypes = [f32p, f32p, f32p, C.c_int, C.c_void_p, C.c_int, f64p, f64p, f32p, f32p, f32p, f32p]
@@ -442,6 +452,18 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
     f0D = np.linspace(640.0, 820.0, T, dtype=np.float32)
     vD = np.ones(T, dtype=np.float32); vD[-3:] = 0.0
     cases.append(("Case D HighF0 Wideband", pD, f0D, vD, True))
+
+    # Case E: High soprano 1175 Hz CV consonant + voicing onset + oral turbulence + steady vowel
+    s_norm = np.array(bank["poses_norm"].get("s", i_norm), dtype=np.float32)
+    z_norm = np.array(bank["poses_norm"].get("z", s_norm), dtype=np.float32)
+    pE = base_phys.copy()
+    pE[0:5] = py_rt.denormalize_m33(s_norm)
+    pE[13:16] = py_rt.denormalize_m33(z_norm)
+    f0E = np.full(T, 1174.66, dtype=np.float32)
+    vE = np.ones(T, dtype=np.float32)
+    vE[0:5] = 0.0
+    vE[-3:] = 0.0
+    cases.append(("Case E HighF0 CV Consonants", pE, f0E, vE, True))
 
     seed = 20261122
     spk_norm = spk / max(float(np.linalg.norm(spk)), 1e-6)
@@ -580,7 +602,30 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
     assert sg_err < 1e-6, f"applyV5NoiseSpikeGuard24k parity mismatch: {sg_err}"
     assert np.all(cpp_spiked[200:212, 10] > -0.15) and np.all(cpp_spiked[200:212, 10] <= 0.2001)
     print(f"  [NoiseSpikeGuard24k] max_err={sg_err:.3e}, whistle_clamped_max={float(np.max(cpp_spiked[200:212, 10])):.4f}")
-    print("[Suite 2 PASS] All 4 V5 vocoder regimes + NoiseSpikeGuard24k match upstream Python")
+
+    # Direct parity check for computeHighF0ConsonantGates100Hz (steady vowel + voicing onset + stop flux + sibilant turbulence)
+    F_cg = 30
+    df_cg = 24000.0 / 1024.0
+    b_lo_cg = int(math.ceil(2500.0 / df_cg))
+    b_hi_cg = int(math.floor(9000.0 / df_cg))
+    v_cg = np.ones(F_cg, dtype=np.float64)
+    v_cg[:6] = 0.0
+    hf_cg = np.full(F_cg, 0.10, dtype=np.float32)
+    hf_cg[15] = 1.25
+    nlm_cg = np.full((513, F_cg), -5.5, dtype=np.float32)
+    nlm_cg[b_lo_cg : b_hi_cg + 1, 22:25] = -2.4
+    cpp_cp = np.empty(F_cg, dtype=np.float32)
+    cpp_sw = np.empty(F_cg, dtype=np.float32)
+    lib.host_compute_high_f0_consonant_gates(hf_cg, nlm_cg, v_cg, F_cg, cpp_cp, cpp_sw)
+    py_cp, py_sw = py_rt._compute_high_f0_consonant_gates_100hz(hf_cg, nlm_cg, v_cg.astype(np.float32))
+    cg_cp_err = float(np.max(np.abs(cpp_cp - py_cp)))
+    cg_sw_err = float(np.max(np.abs(cpp_sw - py_sw)))
+    assert cg_cp_err < 1e-6 and cg_sw_err < 1e-6, f"ConsonantGates parity mismatch: cp={cg_cp_err}, sw={cg_sw_err}"
+    assert float(cpp_cp[6]) > 0.95 and float(cpp_sw[6]) < 0.05
+    assert float(cpp_cp[12]) == 0.0 and float(cpp_sw[12]) == 1.0
+    assert float(cpp_cp[15]) > 0.95 and float(cpp_cp[23]) > 0.95
+    print(f"  [HighF0ConsonantGates100Hz] cp_err={cg_cp_err:.3e}, sw_err={cg_sw_err:.3e}")
+    print("[Suite 2 PASS] All 5 V5 vocoder regimes + NoiseSpikeGuard24k + HighF0ConsonantGates match upstream Python")
 
 
 def verify_phonation_morph(lib: C.CDLL) -> None:

@@ -181,7 +181,12 @@ std::vector<float> smoothTractEnv2d(const float* lm, int frames, int lifter) {
     return out;
 }
 
-std::vector<float> extractDeconvTractLogH24k(
+struct DeconvTractLogH {
+    std::vector<float> logH;
+    std::vector<float> hFlux;
+};
+
+DeconvTractLogH extractDeconvTractLogH24k(
     const float* lmProbe,
     const float* elmProbe,
     int frames,
@@ -269,23 +274,54 @@ std::vector<float> extractDeconvTractLogH24k(
         for (int b = 0; b < kV5NBins; ++b) hSm[static_cast<size_t>(b) * frames + t] = static_cast<float>(outRe[static_cast<size_t>(b)]);
     }
 
-    if (frames >= 3) {
-        std::vector<float> out(static_cast<size_t>(kV5NBins) * static_cast<size_t>(frames), 0.0f);
-        for (int b = 0; b < kV5NBins; ++b) {
-            const size_t row = static_cast<size_t>(b) * static_cast<size_t>(frames);
-            for (int t = 0; t < frames; ++t) {
-                const int tm = t > 0 ? t - 1 : 0;
-                const int tp = t + 1 < frames ? t + 1 : frames - 1;
-                out[row + static_cast<size_t>(t)] = static_cast<float>(
-                    0.20 * hSm[row + static_cast<size_t>(tm)] +
-                    0.60 * hSm[row + static_cast<size_t>(t)] +
-                    0.20 * hSm[row + static_cast<size_t>(tp)]
-                );
+    std::vector<float> hFlux(static_cast<size_t>(frames), 0.0f);
+    if (frames >= 2) {
+        const int bLo = std::max(1, static_cast<int>(std::ceil(300.0 / df)));
+        const int bHi = std::min(kV5NBins - 1, static_cast<int>(std::floor(6000.0 / df)));
+        const int nBand = std::max(1, bHi - bLo + 1);
+        std::vector<double> dAdj(static_cast<size_t>(frames - 1), 0.0);
+        for (int t = 0; t < frames - 1; ++t) {
+            double sq = 0.0;
+            for (int b = bLo; b <= bHi; ++b) {
+                const double diff = static_cast<double>(hSm[static_cast<size_t>(b) * static_cast<size_t>(frames) + static_cast<size_t>(t + 1)]) -
+                    static_cast<double>(hSm[static_cast<size_t>(b) * static_cast<size_t>(frames) + static_cast<size_t>(t)]);
+                sq += diff * diff;
             }
+            const double dVal = std::sqrt(sq / static_cast<double>(nBand));
+            dAdj[static_cast<size_t>(t)] = dVal;
+            const float dF = static_cast<float>(dVal);
+            if (dF > hFlux[static_cast<size_t>(t)]) hFlux[static_cast<size_t>(t)] = dF;
+            if (dF > hFlux[static_cast<size_t>(t + 1)]) hFlux[static_cast<size_t>(t + 1)] = dF;
         }
-        return out;
+        if (frames >= 3) {
+            constexpr double invSig2 = 1.0 / (kHighF0LogHEdgeSigma * kHighF0LogHEdgeSigma);
+            std::vector<double> wL(static_cast<size_t>(frames), 0.0);
+            std::vector<double> wR(static_cast<size_t>(frames), 0.0);
+            for (int t = 0; t < frames - 1; ++t) {
+                const double sim = std::exp(-(dAdj[static_cast<size_t>(t)] * dAdj[static_cast<size_t>(t)]) * invSig2);
+                wR[static_cast<size_t>(t)] = 0.20 * sim;
+                wL[static_cast<size_t>(t + 1)] = 0.20 * sim;
+            }
+            std::vector<float> out(static_cast<size_t>(kV5NBins) * static_cast<size_t>(frames), 0.0f);
+            for (int b = 0; b < kV5NBins; ++b) {
+                const size_t row = static_cast<size_t>(b) * static_cast<size_t>(frames);
+                for (int t = 0; t < frames; ++t) {
+                    const int tm = t > 0 ? t - 1 : 0;
+                    const int tp = t + 1 < frames ? t + 1 : frames - 1;
+                    const double wl = wL[static_cast<size_t>(t)];
+                    const double wr = wR[static_cast<size_t>(t)];
+                    const double wc = 1.0 - wl - wr;
+                    out[row + static_cast<size_t>(t)] = static_cast<float>(
+                        wl * static_cast<double>(hSm[row + static_cast<size_t>(tm)]) +
+                        wc * static_cast<double>(hSm[row + static_cast<size_t>(t)]) +
+                        wr * static_cast<double>(hSm[row + static_cast<size_t>(tp)])
+                    );
+                }
+            }
+            return DeconvTractLogH{std::move(out), std::move(hFlux)};
+        }
     }
-    return hSm;
+    return DeconvTractLogH{std::move(hSm), std::move(hFlux)};
 }
 
 std::vector<float> applySopranoFormantTuning24k(
@@ -293,7 +329,8 @@ std::vector<float> applySopranoFormantTuning24k(
     const float* f0Hz,
     const float* voiced,
     int T,
-    int frames
+    int frames,
+    const float* steadyW100 = nullptr
 ) {
     constexpr double df = static_cast<double>(kV5Sr) / static_cast<double>(kV5NFft);
     std::vector<float> out = logH;
@@ -305,8 +342,9 @@ std::vector<float> applySopranoFormantTuning24k(
         const int tIdx = clampI(roundHalfToEven((static_cast<double>(t) * (T - 1)) / denom), 0, T - 1);
         const double ft = static_cast<double>(f0Hz[tIdx]);
         if (!(voiced[tIdx] >= 0.25f) || !std::isfinite(ft) || ft <= 560.0) continue;
+        const double sw = steadyW100 != nullptr ? static_cast<double>(steadyW100[static_cast<size_t>(t)]) : 1.0;
         const double u = clampD((ft - 560.0) / 280.0, 0.0, 1.0);
-        const double tuneW = 0.5 * (1.0 - std::cos(kPi * u));
+        const double tuneW = 0.5 * (1.0 - std::cos(kPi * u)) * sw;
         double hRef = -1e9;
         for (int b = bLo; b <= bHi; ++b) {
             const double v = static_cast<double>(out[static_cast<size_t>(b) * frames + t]);
@@ -315,11 +353,11 @@ std::vector<float> applySopranoFormantTuning24k(
         const int f0Bin = clampI(roundHalfToEven(ft / df), 1, kV5NBins - 2);
         const double hAtF0 = static_cast<double>(out[static_cast<size_t>(f0Bin) * frames + t]);
         const double deficit = std::max(0.0, (hRef - 0.45) - hAtF0);
-        const double boost = deficit > 0.05 ? std::min(deficit, 2.3) * tuneW : 0.0;
+        const double boost = (deficit > 0.05 && tuneW > 1e-5) ? std::min(deficit, 2.3) * tuneW : 0.0;
         const double sig = std::max(130.0, 0.24 * ft);
         const double invSig2 = boost > 0.0 ? -0.5 / (sig * sig) : 0.0;
         const double sfW = clampD((ft - 820.0) / 500.0, 0.0, 1.0) * clampD((2300.0 - ft) / 700.0, 0.35, 1.0);
-        const double whistleW = clampD((ft - 720.0) / 700.0, 0.0, 1.0);
+        const double whistleW = clampD((ft - 720.0) / 700.0, 0.0, 1.0) * sw;
 
         for (int b = 0; b < kV5NBins; ++b) {
             const double fb = static_cast<double>(b) * df;
@@ -329,7 +367,7 @@ std::vector<float> applySopranoFormantTuning24k(
                 const double z = (fb - 3150.0) / 680.0;
                 delta += 0.38 * sfW * std::exp(-0.5 * z * z);
             }
-            if (whistleW > 0.0 && fb > 4800.0) {
+            if (whistleW > 1e-5 && fb > 4800.0) {
                 delta -= 0.60 * whistleW * std::min((fb - 4800.0) / 4200.0, 1.8);
             }
             out[static_cast<size_t>(b) * frames + t] = static_cast<float>(
@@ -567,6 +605,51 @@ std::vector<float> synthesizeGlottisNsfV4_24k(
     const int jitSrcLen = std::min(static_cast<int>(noise.jitRand100Hz.size()), std::max(1, 2 * T));
     const std::vector<double> jitUp = interp1dAlignFalse(noise.jitRand100Hz.data(), jitSrcLen, L);
 
+    // Onset & rapid-articulation clarity window for >4.8 kHz excitation roll-off:
+    // Delays air_roll by ~25-35 ms after 0->1 voicing onset and opens during fast oral releases,
+    // while staying 1.0 (bit-identical) throughout steady sustained high-F0 vowels.
+    std::vector<double> airSteady50(static_cast<size_t>(T), 1.0);
+    int ageV50 = (T > 0 && clampD(voiced[0], 0.0, 1.0) >= 0.35) ? 999 : 0;
+    for (int t = 0; t < T; ++t) {
+        const double vIn = clampD(voiced[t], 0.0, 1.0);
+        double onsetS = 1.0;
+        if (vIn < 0.35) {
+            ageV50 = 0;
+            onsetS = 0.0;
+        } else {
+            onsetS = (ageV50 == 0) ? 0.0 : ((ageV50 == 1) ? 0.5 : 1.0);
+            if (ageV50 < 999) ++ageV50;
+        }
+        double dPrev = 0.0;
+        if (t > 0) {
+            double sq = 0.0;
+            const size_t b0 = static_cast<size_t>(t) * 33;
+            const size_t bp = static_cast<size_t>(t - 1) * 33;
+            for (int d = 0; d < 19; ++d) {
+                const double diff = static_cast<double>(m33Norm[b0 + static_cast<size_t>(d)]) -
+                    static_cast<double>(m33Norm[bp + static_cast<size_t>(d)]);
+                sq += diff * diff;
+            }
+            dPrev = std::sqrt(sq / 19.0);
+        }
+        double dNext = 0.0;
+        if (t + 1 < T) {
+            double sq = 0.0;
+            const size_t b0 = static_cast<size_t>(t) * 33;
+            const size_t bn = static_cast<size_t>(t + 1) * 33;
+            for (int d = 0; d < 19; ++d) {
+                const double diff = static_cast<double>(m33Norm[bn + static_cast<size_t>(d)]) -
+                    static_cast<double>(m33Norm[b0 + static_cast<size_t>(d)]);
+                sq += diff * diff;
+            }
+            dNext = std::sqrt(sq / 19.0);
+        }
+        const double tVel = std::max(dPrev, dNext);
+        const double tractS = 1.0 - clampD((tVel - 0.06) / 0.12, 0.0, 1.0);
+        airSteady50[static_cast<size_t>(t)] = onsetS * tractS;
+    }
+    const std::vector<double> airSteadyUp = interp1dAlignFalse(airSteady50.data(), T, L);
+
     std::vector<double> f0Jit(L), cumCycles(L), s1(L), c1(L), tiltSlope(L);
     double phaseAcc = 0.0;
     const double invSr = 1.0 / static_cast<double>(sr);
@@ -792,6 +875,51 @@ V5WidebandExc synthesizeWidebandGlottisExcV5_24k(
     const int jitSrcLen = std::min(static_cast<int>(noise.jitRand100Hz.size()), std::max(1, 2 * T));
     const std::vector<double> jitUp = interp1dAlignFalse(noise.jitRand100Hz.data(), jitSrcLen, L);
 
+    // Onset & rapid-articulation clarity window for >4.8 kHz excitation roll-off:
+    // Delays air_roll by ~25-35 ms after 0->1 voicing onset and opens during fast oral releases,
+    // while staying 1.0 (bit-identical) throughout steady sustained high-F0 vowels.
+    std::vector<double> airSteady50(static_cast<size_t>(T), 1.0);
+    int ageV50 = (T > 0 && clampD(voiced[0], 0.0, 1.0) >= 0.35) ? 999 : 0;
+    for (int t = 0; t < T; ++t) {
+        const double vIn = clampD(voiced[t], 0.0, 1.0);
+        double onsetS = 1.0;
+        if (vIn < 0.35) {
+            ageV50 = 0;
+            onsetS = 0.0;
+        } else {
+            onsetS = (ageV50 == 0) ? 0.0 : ((ageV50 == 1) ? 0.5 : 1.0);
+            if (ageV50 < 999) ++ageV50;
+        }
+        double dPrev = 0.0;
+        if (t > 0) {
+            double sq = 0.0;
+            const size_t b0 = static_cast<size_t>(t) * 33;
+            const size_t bp = static_cast<size_t>(t - 1) * 33;
+            for (int d = 0; d < 19; ++d) {
+                const double diff = static_cast<double>(m33Norm[b0 + static_cast<size_t>(d)]) -
+                    static_cast<double>(m33Norm[bp + static_cast<size_t>(d)]);
+                sq += diff * diff;
+            }
+            dPrev = std::sqrt(sq / 19.0);
+        }
+        double dNext = 0.0;
+        if (t + 1 < T) {
+            double sq = 0.0;
+            const size_t b0 = static_cast<size_t>(t) * 33;
+            const size_t bn = static_cast<size_t>(t + 1) * 33;
+            for (int d = 0; d < 19; ++d) {
+                const double diff = static_cast<double>(m33Norm[bn + static_cast<size_t>(d)]) -
+                    static_cast<double>(m33Norm[b0 + static_cast<size_t>(d)]);
+                sq += diff * diff;
+            }
+            dNext = std::sqrt(sq / 19.0);
+        }
+        const double tVel = std::max(dPrev, dNext);
+        const double tractS = 1.0 - clampD((tVel - 0.06) / 0.12, 0.0, 1.0);
+        airSteady50[static_cast<size_t>(t)] = onsetS * tractS;
+    }
+    const std::vector<double> airSteadyUp = interp1dAlignFalse(airSteady50.data(), T, L);
+
     std::vector<double> f0Jit(L), cumCycles(L), hiClean(L), s1(L), c1(L), tiltBase(L), tiltHi(L);
     double phaseAcc = 0.0;
     const double invSr = 1.0 / static_cast<double>(sr);
@@ -857,6 +985,7 @@ V5WidebandExc synthesizeWidebandGlottisExcV5_24k(
         const double f = (std::isfinite(f0Jit[idx]) && f0Jit[idx] > 1e-3) ? f0Jit[idx] : 1e-3;
         const int kMax = std::min(nHarm, static_cast<int>(std::ceil(nyqHi / f)));
         const double hc = hiClean[idx];
+        const double hcAir = hc * airSteadyUp[idx];
         const double creakAmt = clampD(
             dpUp[idx] * 1.15 + (clampD(78.0 - f, 0.0, 58.0) / 58.0) * 0.85 + rescueUp[idx] * 0.70,
             0.0,
@@ -884,8 +1013,8 @@ V5WidebandExc synthesizeWidebandGlottisExcV5_24k(
                 if (tp != 0.0) {
                     const double common = sk * nyq * wModal[static_cast<size_t>(k)] * tp;
                     mBase += common * tPowB;
-                    const double airRoll = (freq > 4800.0 && hc > 0.0)
-                        ? std::exp(-0.55 * hc * std::min((freq - 4800.0) / 3600.0, 2.2))
+                    const double airRoll = (freq > 4800.0 && hcAir > 0.0)
+                        ? std::exp(-0.55 * hcAir * std::min((freq - 4800.0) / 3600.0, 2.2))
                         : 1.0;
                     mHi += common * tPowH * airRoll;
                     if (needImp) imp += ck * nyq * wImp[static_cast<size_t>(k)] * tp;
@@ -1466,6 +1595,73 @@ std::vector<float> buildHighF0ModalProbeM33Norm(
     return outNorm;
 }
 
+HighF0ConsonantGates computeHighF0ConsonantGates100Hz(
+    const float* hFlux100,
+    const float* nlmPOut,
+    const double* v100,
+    int frames
+) {
+    HighF0ConsonantGates out;
+    if (frames <= 0 || hFlux100 == nullptr || nlmPOut == nullptr || v100 == nullptr) return out;
+    out.consProt.assign(static_cast<size_t>(frames), 0.0f);
+    out.steadyW.assign(static_cast<size_t>(frames), 0.0f);
+
+    std::vector<double> onsetProt(static_cast<size_t>(frames), 0.0);
+    std::vector<double> onsetSteady(static_cast<size_t>(frames), 1.0);
+    int age = v100[0] >= 0.35 ? 999 : 0;
+    for (int f = 0; f < frames; ++f) {
+        const size_t fi = static_cast<size_t>(f);
+        if (v100[fi] < 0.35) {
+            age = 0;
+            onsetProt[fi] = 1.0;
+            onsetSteady[fi] = 0.0;
+        } else {
+            const double uP = clampD((static_cast<double>(age) - 1.0) / 3.5, 0.0, 1.0);
+            onsetProt[fi] = 0.5 * (1.0 + std::cos(kPi * uP));
+            const double uS = clampD((static_cast<double>(age) - 1.0) / 3.0, 0.0, 1.0);
+            onsetSteady[fi] = 0.5 * (1.0 - std::cos(kPi * uS));
+            if (age < 999) ++age;
+        }
+    }
+
+    constexpr double df = static_cast<double>(kV5Sr) / static_cast<double>(kV5NFft);
+    const int bLo = std::max(1, static_cast<int>(std::ceil(2500.0 / df)));
+    const int bHi = std::min(kV5NBins - 1, static_cast<int>(std::floor(9000.0 / df)));
+    const int nHf = std::max(1, bHi - bLo + 1);
+
+    for (int f = 0; f < frames; ++f) {
+        const size_t fi = static_cast<size_t>(f);
+        double fLoc = static_cast<double>(hFlux100[fi]);
+        if (f > 0) {
+            const double lVal = 0.75 * static_cast<double>(hFlux100[static_cast<size_t>(f - 1)]);
+            if (lVal > fLoc) fLoc = lVal;
+        }
+        if (f + 1 < frames) {
+            const double rVal = 0.75 * static_cast<double>(hFlux100[static_cast<size_t>(f + 1)]);
+            if (rVal > fLoc) fLoc = rVal;
+        }
+        const double fluxProt = clampD((fLoc - kHighF0ConsonantFluxLo) / kHighF0ConsonantFluxSpan, 0.0, 1.0);
+
+        double hfMax = -1e9;
+        for (int b = bLo; b <= bHi; ++b) {
+            const double v = static_cast<double>(nlmPOut[static_cast<size_t>(b) * static_cast<size_t>(frames) + fi]);
+            if (v > hfMax) hfMax = v;
+        }
+        double expSum = 0.0;
+        for (int b = bLo; b <= bHi; ++b) {
+            const double v = static_cast<double>(nlmPOut[static_cast<size_t>(b) * static_cast<size_t>(frames) + fi]);
+            expSum += std::exp(2.0 * (v - hfMax));
+        }
+        const double hfLogRms = hfMax + 0.5 * std::log(expSum / static_cast<double>(nHf) + 1e-12);
+        const double turbProt = clampD((hfLogRms - kHighF0ConsonantTurbLo) / kHighF0ConsonantTurbSpan, 0.0, 1.0);
+
+        const double oralEvent = std::max(fluxProt, turbProt);
+        out.consProt[fi] = static_cast<float>(std::max(onsetProt[fi], oralEvent));
+        out.steadyW[fi] = static_cast<float>(onsetSteady[fi] * (1.0 - oralEvent));
+    }
+    return out;
+}
+
 std::vector<float> synthesizeTract2VoxV5Post(
     const float* m33Norm,
     const float* voiced,
@@ -1634,13 +1830,19 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
     }
     const std::vector<float> wavHarV5 = istft100HzCenter(specRe.data(), specIm.data(), F, L);
 
-    std::vector<float> logH = extractDeconvTractLogH24k(probeLm, probeElm, F, kHighF0ProbeHz);
+    const auto deconv = extractDeconvTractLogH24k(probeLm, probeElm, F, kHighF0ProbeHz);
+    std::vector<float> logH = deconv.logH;
+    const std::vector<float>& hFlux100 = deconv.hFlux;
     std::vector<float> nlmProbeOut(probeNlm, probeNlm + totalBins);
     if (hasAlphaT) {
         logH = warpLogMagVtln2d(logH.data(), F, alphaT.data(), 0);
         nlmProbeOut = warpLogMagVtln2d(nlmProbeOut.data(), F, alphaT.data(), 0);
     }
-    logH = applySopranoFormantTuning24k(logH, f0Hz, voiced, T, F);
+    std::vector<double> vClip(T);
+    for (int t = 0; t < T; ++t) vClip[t] = clampD(voiced[t], 0.0, 1.0);
+    const std::vector<double> v100 = interp1dAlignFalse(vClip.data(), T, F);
+    const auto consGates = computeHighF0ConsonantGates100Hz(hFlux100.data(), nlmProbeOut.data(), v100.data(), F);
+    logH = applySopranoFormantTuning24k(logH, f0Hz, voiced, T, F, consGates.steadyW.data());
     std::vector<float> wavHarHi = tdMinphaseFirNoiseFilter(logH.data(), F, excHi, excHiLen, params, 4.2, 5.0);
     if (static_cast<int>(wavHarV5.size()) < L || static_cast<int>(wavHarHi.size()) < L) {
         return {};
@@ -1694,12 +1896,40 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
         const double g = (voiced[t] > 0.25f && rmsHi50[t] > 1e-3) ? rmsRef50[t] / std::max(rmsHi50[t], 1e-3) : 1.0;
         rawGain50[t] = clampD(g, 0.45, 2.80);
     }
-    if (T >= 5) {
+    // Edge-aware voiced-interior gain smoothing (1:1 mirror of Python):
+    // never bleeds across unvoiced->voiced boundaries or stop release energy steps.
+    if (T >= 3) {
         constexpr double k5[5] = {0.1, 0.2, 0.4, 0.2, 0.1};
+        std::vector<double> logRef(T);
+        for (int t = 0; t < T; ++t) logRef[t] = std::log(std::max(rmsRef50[t], 1e-4));
+        constexpr double invGs2 = 1.0 / (kHighF0GainStepSigma * kHighF0GainStepSigma);
         for (int t = 0; t < T; ++t) {
+            if (voiced[t] <= 0.25f) {
+                smoothGain50[t] = rawGain50[t];
+                continue;
+            }
             double acc = 0.0;
-            for (int d = -2; d <= 2; ++d) acc += rawGain50[static_cast<size_t>(clampI(t + d, 0, T - 1))] * k5[d + 2];
-            smoothGain50[t] = acc;
+            double wSum = 0.0;
+            const double lr0 = logRef[t];
+            for (int d = -2; d <= 2; ++d) {
+                const int idx = t + d;
+                if (idx < 0 || idx >= T) continue;
+                const int step = d > 0 ? 1 : -1;
+                bool crossed = false;
+                for (int j = t; j != idx;) {
+                    j += step;
+                    if (voiced[j] <= 0.25f) {
+                        crossed = true;
+                        break;
+                    }
+                }
+                if (crossed) continue;
+                const double dl = logRef[idx] - lr0;
+                const double wE = k5[d + 2] * std::exp(-(dl * dl) * invGs2);
+                acc += rawGain50[idx] * wE;
+                wSum += wE;
+            }
+            smoothGain50[t] = wSum > 1e-6 ? acc / wSum : rawGain50[t];
         }
     } else {
         smoothGain50 = rawGain50;
@@ -1766,17 +1996,15 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
     }
 
     const std::vector<double> w100 = interp1dAlignFalse(w50.data(), T, F);
-    std::vector<double> vClip(T), expBreath50(T);
+    std::vector<double> expBreath50(T);
     const double caRange = static_cast<double>(kM33Max[23] - kM33Min[23]);
     const double aspRange = static_cast<double>(kM33Max[30] - kM33Min[30]);
     for (int t = 0; t < T; ++t) {
-        vClip[t] = clampD(voiced[t], 0.0, 1.0);
         const size_t base = static_cast<size_t>(t) * 33;
         const double aspPhys = (static_cast<double>(m33Norm[base + 30]) + 1.0) * 0.5 * aspRange + static_cast<double>(kM33Min[30]);
         const double caPhys = (static_cast<double>(m33Norm[base + 23]) + 1.0) * 0.5 * caRange + static_cast<double>(kM33Min[23]);
         expBreath50[t] = clampD((aspPhys - 0.42) / 0.18, 0.0, 1.0) * clampD((caPhys - 0.045) / 0.025, 0.0, 1.0);
     }
-    const std::vector<double> v100 = interp1dAlignFalse(vClip.data(), T, F);
     const std::vector<double> f0100 = interp1dAlignFalse(f0Fill.data(), T, F);
     const std::vector<double> expBreath100 = interp1dAlignFalse(expBreath50.data(), T, F);
 
@@ -1784,16 +2012,20 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
     constexpr double df = static_cast<double>(kV5Sr) / static_cast<double>(kV5NFft);
     for (int f = 0; f < F; ++f) {
         const size_t fi = static_cast<size_t>(f);
-        const double bn = w100[fi] * v100[fi];
-        const double cleanGate = bn * (1.0 - expBreath100[fi]);
+        const double bn = w100[fi];
+        const double cleanGate = w100[fi] * v100[fi] * (1.0 - expBreath100[fi]);
         const double ft = f0100[fi];
         const double hiDepth = clampD((ft - kHighF0XoverLo) / 780.0, 0.0, 1.0);
         const double baseAtten = 1.35 + 0.80 * hiDepth;
         const double subDen = std::max(0.18 * ft, 80.0);
+        const double cp = static_cast<double>(consGates.consProt[fi]);
         for (int b = 0; b < kV5NBins; ++b) {
             const size_t idx = static_cast<size_t>(b) * static_cast<size_t>(F) + fi;
-            const double subMask = clampD((0.92 * ft - static_cast<double>(b) * df) / subDen, 0.0, 1.0);
-            const double npClean = static_cast<double>(nlmProbeOut[idx]) - cleanGate * (baseAtten + 1.20 * subMask);
+            const double fb = static_cast<double>(b) * df;
+            const double subMask = clampD((0.92 * ft - fb) / subDen, 0.0, 1.0);
+            const double hfRel = clampD((fb - kHighF0NoiseHfReleaseLoHz) / kHighF0NoiseHfReleaseSpanHz, 0.0, 1.0);
+            const double hfKeep = 1.0 - kHighF0NoiseHfReleaseMax * cp * hfRel;
+            const double npClean = static_cast<double>(nlmProbeOut[idx]) - cleanGate * (baseAtten * hfKeep + 1.20 * subMask);
             nlmClean[idx] = static_cast<float>((1.0 - bn) * static_cast<double>(nlmOut[idx]) + bn * npClean);
         }
     }

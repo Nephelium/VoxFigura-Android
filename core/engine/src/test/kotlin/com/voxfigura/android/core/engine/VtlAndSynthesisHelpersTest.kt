@@ -86,12 +86,65 @@ class VtlAndSynthesisHelpersTest {
     }
 
     @Test
-    fun `HighF0ModalGuard follows 330 to 390 Hz raised-cosine ramp`() {
+    fun `HighF0ModalGuard follows 330 to 390 Hz source ramp and 390 to 560 Hz bridged tract guard`() {
         assertEquals(0.0f, HighF0ModalGuard.weight(200f), 1e-6f)
         assertEquals(0.0f, HighF0ModalGuard.weight(330f), 1e-6f)
         assertEquals(0.5f, HighF0ModalGuard.weight(360f), 1e-5f)
         assertEquals(1.0f, HighF0ModalGuard.weight(390f), 1e-6f)
         assertEquals(1.0f, HighF0ModalGuard.weight(520f), 1e-6f)
+
+        assertEquals(0.0f, HighF0ModalGuard.tractWeight(390f), 1e-6f)
+        assertEquals(0.5f, HighF0ModalGuard.tractWeight(475f), 1e-5f)
+        assertEquals(1.0f, HighF0ModalGuard.tractWeight(560f), 1e-6f)
+        assertEquals(1.0f, HighF0ModalGuard.tractWeight(1175f), 1e-6f)
+
+        // Short voiceless consonant gap between 880 Hz vowels bridges smoothly to 880 Hz;
+        // leading unvoiced consonant decays smoothly; VoQS-locked voiced frame acts as a 0 Hz barrier.
+        val tBridge = 24
+        val f0Bridge = FloatArray(tBridge) { 880f }
+        val vBridge = FloatArray(tBridge) { 1f }
+        val unmBridge = BooleanArray(tBridge) { true }
+        // Frames 0..3 leading voiceless, 4..9 voiced 880 Hz, 10..13 medial voiceless, 14..18 voiced 880 Hz, 19..23 VoQS-locked
+        for (t in 0..3) vBridge[t] = 0f
+        for (t in 10..13) vBridge[t] = 0f
+        for (t in 19..23) unmBridge[t] = false
+        val bridged = HighF0ModalGuard.bridgeHighF0ForTractGuard(f0Bridge, vBridge, unmBridge)
+        assertTrue("Leading consonant adjacent to 880 Hz vowel should bridge > 560 Hz, got ${bridged[3]}", bridged[3] > 560f)
+        assertEquals(880f, bridged[11], 1e-4f)
+        assertEquals(880f, bridged[12], 1e-4f)
+        assertEquals(0f, bridged[20], 1e-6f)
+
+        // mergeModalAndTractOutputs respects explicit LH pin (dim 19) & tractLk50 while anchoring unmarked tract dims 0..18
+        val tCnt = 12
+        val baseOut = FloatArray(tCnt * 33) { idx -> -0.3f + 0.6f * (idx.toFloat() / (tCnt * 33 - 1).toFloat()) }
+        val modalOut = FloatArray(tCnt * 33) { 0f }
+        val pinLh = FloatArray(tCnt * 33)
+        for (t in 0 until tCnt) pinLh[t * 33 + 19] = 1f
+        val tractLk = FloatArray(tCnt * 17)
+        tractLk[2 * 17 + 5] = 1f // lock LD (dim 5) on frame 2
+        val merged = HighF0ModalGuard.mergeModalAndTractOutputs(
+            outBaseNorm = baseOut,
+            outModalNorm = modalOut,
+            pinMask33 = pinLh,
+            f0Hz = FloatArray(tCnt) { 880f },
+            voicedIn = FloatArray(tCnt) { if (it in 4..6) 0f else 1f },
+            voLk50 = null,
+            prLk50 = null,
+            tractLk50Flat17 = tractLk,
+            anchor50 = null,
+            tCount = tCnt,
+        )
+        for (t in 0 until tCnt) {
+            assertEquals("Explicit LH pin dim 19 must stay at baseOut on frame $t", baseOut[t * 33 + 19], merged[t * 33 + 19], 1e-6f)
+        }
+        assertEquals("Locked tract dim 5 on frame 2 must stay at baseOut", baseOut[2 * 33 + 5], merged[2 * 33 + 5], 1e-6f)
+        // Bridged unvoiced consonant frame 5 anchors unmarked tract dims 0..18 to modalOut (0f)
+        for (c in 0 until 19) {
+            assertEquals("Bridged voiceless frame 5 dim $c should anchor to modalOut", 0f, merged[5 * 33 + c], 1e-6f)
+        }
+        // Unmarked voiced frame 8 anchors both tract 0..18 and source 20..32 to modalOut (0f)
+        for (c in 0 until 19) assertEquals(0f, merged[8 * 33 + c], 1e-6f)
+        for (c in 20 until 33) assertEquals(0f, merged[8 * 33 + c], 1e-6f)
     }
 
     @Test

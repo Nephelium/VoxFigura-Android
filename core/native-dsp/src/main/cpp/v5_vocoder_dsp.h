@@ -17,6 +17,15 @@ constexpr double kF0SynthMax = 3200.0;
 constexpr double kHighF0XoverLo = 600.0;
 constexpr double kHighF0XoverHi = 690.0;
 constexpr double kHighF0ProbeHz = 240.0;
+constexpr double kHighF0LogHEdgeSigma = 0.42;
+constexpr double kHighF0GainStepSigma = 0.65;
+constexpr double kHighF0ConsonantFluxLo = 0.35;
+constexpr double kHighF0ConsonantFluxSpan = 0.55;
+constexpr double kHighF0ConsonantTurbLo = -3.55;
+constexpr double kHighF0ConsonantTurbSpan = 1.05;
+constexpr double kHighF0NoiseHfReleaseLoHz = 1800.0;
+constexpr double kHighF0NoiseHfReleaseSpanHz = 1000.0;
+constexpr double kHighF0NoiseHfReleaseMax = 0.88;
 constexpr double kLowF0TimbreHi = 80.0;
 constexpr double kLowF0ProbeHz = 160.0;
 constexpr double kMidHighValleyGuardLo = 360.0;
@@ -66,6 +75,11 @@ struct V5ExcitationStft {
 struct V5WidebandExc {
     std::vector<float> excBase;
     std::vector<float> excHi;
+};
+
+struct HighF0ConsonantGates {
+    std::vector<float> consProt;
+    std::vector<float> steadyW;
 };
 
 void normalizeM33Flat(const float* phys, int frames, float* outNorm);
@@ -175,6 +189,13 @@ std::vector<float> buildHighF0ModalProbeM33Norm(
     const float* f0Hz,
     const float* voiced,
     int T
+);
+
+HighF0ConsonantGates computeHighF0ConsonantGates100Hz(
+    const float* hFlux100,
+    const float* nlmPOut,
+    const double* v100,
+    int frames
 );
 
 std::vector<float> synthesizeTract2VoxV5Post(
