@@ -2251,6 +2251,12 @@ class McpDictBridge(
                                         put("toneClass", JsonPrimitive(rd.toneClass))
                                         put("toneName", JsonPrimitive(rd.toneName))
                                         put("variantTag", JsonPrimitive(rd.variantTag))
+                                        if (rd.tags.isNotEmpty()) {
+                                            put("tags", buildJsonArray { for (tag in rd.tags) add(JsonPrimitive(tag)) })
+                                        }
+                                        if (rd.gloss.isNotEmpty()) {
+                                            put("gloss", JsonPrimitive(rd.gloss))
+                                        }
                                         put("note", JsonPrimitive(rd.note))
                                     },
                                 )
@@ -2325,6 +2331,28 @@ class McpDictBridge(
         var skippedRows = 0
         var exportedMeta: JsonObject? = null
 
+        fun mergeReadingIntoBucket(bucket: MutableList<McpDictReading>, r: McpDictReading) {
+            val idx = bucket.indexOfFirst { it.ipa == r.ipa }
+            if (idx >= 0) {
+                val existing = bucket[idx]
+                val nextTags = if (r.tags.isNotEmpty()) {
+                    val merged = ArrayList<String>(existing.tags)
+                    for (tag in r.tags) {
+                        if (tag !in merged) merged.add(tag)
+                    }
+                    merged
+                } else {
+                    existing.tags
+                }
+                val nextGloss = if (r.gloss.isNotEmpty() && existing.gloss.isEmpty()) r.gloss else existing.gloss
+                if (nextTags !== existing.tags || nextGloss != existing.gloss) {
+                    bucket[idx] = existing.copy(tags = nextTags, gloss = nextGloss)
+                }
+                return
+            }
+            bucket.add(r.copy(tags = r.tags.toList()))
+        }
+
         withReadDb { db ->
             probeDialect(item, db, expectedGen = genSnap)
             exportedMeta = publicItemMeta(item, withProbe = true, existingDb = db, expectedGen = genSnap)
@@ -2348,7 +2376,7 @@ class McpDictBridge(
                     }
                     val bucket = charReadings.getOrPut(ch) { ArrayList() }
                     for (r in norms) {
-                        if (bucket.none { it.ipa == r.ipa }) bucket.add(r)
+                        mergeReadingIntoBucket(bucket, r)
                     }
                 }
             } else if (currentSchema.hasLangs) {
@@ -2368,18 +2396,34 @@ class McpDictBridge(
                             val enrichedNorms = if (rowNote.isEmpty()) {
                                 norms
                             } else {
+                                val (rowTags, rowGloss) = McpDictNormalizer.extractReadingTagsFromNote(rowNote)
                                 norms.map { r ->
-                                    if (rowNote in r.note) {
-                                        r
+                                    val mergedTags = if (rowTags.isNotEmpty()) {
+                                        val m = ArrayList<String>(r.tags)
+                                        for (tag in rowTags) {
+                                            if (tag !in m) m.add(tag)
+                                        }
+                                        m
                                     } else {
-                                        r.copy(note = if (r.note.isNotEmpty()) "$rowNote；${r.note}" else rowNote)
+                                        r.tags
                                     }
+                                    val mergedGloss = if (rowGloss.isNotEmpty() && rowGloss !in r.gloss) {
+                                        if (r.gloss.isNotEmpty()) "${r.gloss} · $rowGloss".take(40) else rowGloss
+                                    } else {
+                                        r.gloss
+                                    }
+                                    val mergedNote = if (rowNote in r.note) {
+                                        r.note
+                                    } else {
+                                        if (r.note.isNotEmpty()) "$rowNote；${r.note}" else rowNote
+                                    }
+                                    r.copy(tags = mergedTags, gloss = mergedGloss, note = mergedNote)
                                 }
                             }
                             for (w in words) {
                                 val bucket = charReadings.getOrPut(w) { ArrayList() }
                                 for (r in enrichedNorms) {
-                                    if (bucket.none { it.ipa == r.ipa }) bucket.add(r)
+                                    mergeReadingIntoBucket(bucket, r)
                                 }
                             }
                         }
@@ -2468,12 +2512,34 @@ class McpDictBridge(
                 if (alts.isNotEmpty()) {
                     noteParts.add("又音：" + alts.take(4).joinToString(" / "))
                 }
+                val hasAnyTag = listR.any { it.tags.isNotEmpty() }
+                val hasMultiGloss = listR.size > 1 && listR.any { it.gloss.isNotEmpty() }
                 add(
                     buildJsonObject {
                         put("word", JsonPrimitive(word))
                         put("ipa", JsonPrimitive(primary.ipa))
                         put("altIpas", buildJsonArray { for (a in alts) add(JsonPrimitive(a)) })
                         put("note", JsonPrimitive(noteParts.filter { it.isNotEmpty() }.joinToString("；")))
+                        if (hasAnyTag || hasMultiGloss) {
+                            put(
+                                "readings",
+                                buildJsonArray {
+                                    for (r in listR) {
+                                        add(
+                                            buildJsonObject {
+                                                put("ipa", JsonPrimitive(r.ipa))
+                                                if (r.tags.isNotEmpty()) {
+                                                    put("tags", buildJsonArray { for (tag in r.tags) add(JsonPrimitive(tag)) })
+                                                }
+                                                if (r.gloss.isNotEmpty()) {
+                                                    put("note", JsonPrimitive(r.gloss))
+                                                }
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
                     },
                 )
             }

@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-21T04:27:00+08:00",
+  "updated_at": "2026-12-22T21:01:41+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.12",
-      "version_code": 12200,
-      "released_at": "2026-12-21",
-      "title": "VoxFigura Android v1.1.12",
-      "notes_markdown": "- 同步上游高基频声母清晰度全链路增强（基于上游 v1.1.8 补丁 998da9a）：安卓 Kotlin IPA2Tract-Lite 高音守卫新增 390–560 Hz 声道构型锚定与跨最长 240 ms 清辅音桥接，复用同一 200 Hz 参考通消除高音区塞音/塞擦音/擦音闭塞松弛，并完整保留显式声道锁、喉位高度钉选与发声态锁\n- C++17 Native DSP 宽带声码器（>600 Hz）三项精修对齐：为 >4.8 kHz 激励高频滚降加入起音与快速构音释放窗；反卷积声道传递函数与 50 Hz 增益平滑升级为边缘感知双边平滑，并引入 100 Hz 辅音保护门控（保护 0→1 发声起音、塞音除阻谱通量跃变与 2.5–9 kHz 口腔湍流，稳态高音元音纯净度保持不变）；>600 Hz 清辅音改用分布内 240 Hz 探测噪声谱，浊阻音与起音段按门控释放高频除阻/摩擦能量\n- 同步编曲台入声韵尾规则补充与三语界面更新：「入声韵尾」紧接辅音前过滤新增「仅在同部位辅音前不省略（异部位省略）」选项，与「仅在同部位辅音前省略」互斥，并补齐中/英/日三语词条与示例选择按钮图标排布微调",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.12-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.12",
+      "version": "1.1.13",
+      "version_code": 12300,
+      "released_at": "2026-12-22",
+      "title": "VoxFigura Android v1.1.13",
+      "notes_markdown": "- 同步上游 VoxFigura v1.1.9（ddc4f35）：支持《汉字音典》文白与新老派读音层次筛选；安卓 Kotlin 端音典清洗管线升级至 v4，提取文读、白读、老派、新派、又读、俗读、训读、口语、书面与存疑标签并在查字与导出词典中完整保留，旧版已固定音典词典可一键刷新读音标签，同时放行高本汉拟音等短元音组合短音符\n- 端侧 Kotlin 声学管线五项精修：IPA2Tract-Lite 新增 ≥ 160 ms 长停顿零重叠跨句隔离，消除跨句协同构音串味并保留 ≤ 145 ms 短字间桥接；词尾无闻除阻喉塞 -ʔ 在 200 Hz 与 50 Hz 同步封口并保护词首与元音间除阻喉塞；汉学腭化塞音/鼻音（ȶ、ȶʰ、ȡ、ȵ）特征对齐 tʲ/tʲʰ/dʲ/ɲ；词尾送气塞音改为平滑尾音气压衰减；Text2Prosody 强送气 ʰʰ/ʱʱ 保持时长拉长\n- 同步前端多方言对比实验台字间间隔调节、非塞音/擦音清送气自动拆分、送气塞音韵尾释放保护及声乐编曲台与三语文案校准",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.13-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.13",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 228537722
+      "size_bytes": 228572974
     },
     "lite": {
-      "version": "1.1.12",
-      "version_code": 12200,
-      "released_at": "2026-12-21",
-      "title": "VoxFigura Android Lite v1.1.12",
-      "notes_markdown": "- 同步上游高基频声母清晰度全链路增强（基于上游 v1.1.8 补丁 998da9a）：安卓 Kotlin IPA2Tract-Lite 高音守卫新增 390–560 Hz 声道构型锚定与跨最长 240 ms 清辅音桥接，复用同一 200 Hz 参考通消除高音区塞音/塞擦音/擦音闭塞松弛，并完整保留显式声道锁、喉位高度钉选与发声态锁\n- C++17 Native DSP 宽带声码器（>600 Hz）三项精修对齐：为 >4.8 kHz 激励高频滚降加入起音与快速构音释放窗；反卷积声道传递函数与 50 Hz 增益平滑升级为边缘感知双边平滑，并引入 100 Hz 辅音保护门控（保护 0→1 发声起音、塞音除阻谱通量跃变与 2.5–9 kHz 口腔湍流，稳态高音元音纯净度保持不变）；>600 Hz 清辅音改用分布内 240 Hz 探测噪声谱，浊阻音与起音段按门控释放高频除阻/摩擦能量\n- 同步编曲台入声韵尾规则补充与三语界面更新：「入声韵尾」紧接辅音前过滤新增「仅在同部位辅音前不省略（异部位省略）」选项，与「仅在同部位辅音前省略」互斥，并补齐中/英/日三语词条与示例选择按钮图标排布微调",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.12-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.12",
+      "version": "1.1.13",
+      "version_code": 12300,
+      "released_at": "2026-12-22",
+      "title": "VoxFigura Android Lite v1.1.13",
+      "notes_markdown": "- 同步上游 VoxFigura v1.1.9（ddc4f35）：支持《汉字音典》文白与新老派读音层次筛选；安卓 Kotlin 端音典清洗管线升级至 v4，提取文读、白读、老派、新派、又读、俗读、训读、口语、书面与存疑标签并在查字与导出词典中完整保留，旧版已固定音典词典可一键刷新读音标签，同时放行高本汉拟音等短元音组合短音符\n- 端侧 Kotlin 声学管线五项精修：IPA2Tract-Lite 新增 ≥ 160 ms 长停顿零重叠跨句隔离，消除跨句协同构音串味并保留 ≤ 145 ms 短字间桥接；词尾无闻除阻喉塞 -ʔ 在 200 Hz 与 50 Hz 同步封口并保护词首与元音间除阻喉塞；汉学腭化塞音/鼻音（ȶ、ȶʰ、ȡ、ȵ）特征对齐 tʲ/tʲʰ/dʲ/ɲ；词尾送气塞音改为平滑尾音气压衰减；Text2Prosody 强送气 ʰʰ/ʱʱ 保持时长拉长\n- 同步前端多方言对比实验台字间间隔调节、非塞音/擦音清送气自动拆分、送气塞音韵尾释放保护及声乐编曲台与三语文案校准",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.13-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.13",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 73145767
+      "size_bytes": 73181027
     }
   }
 }

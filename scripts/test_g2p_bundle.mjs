@@ -240,6 +240,15 @@ assert.strictEqual(erhuaSplitOverride.length, 2, `Expected erhuaOverrides=false 
 assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('t\u0318s\u0319')), ['t\u0318', 's\u0319'], 'Opposite ATR/RTR must split t̘s̙');
 assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('t\u0318s\u0318')), ['t\u0318s\u0318'], 'Matching ATR should keep t̘s̘ merged');
 
+// 11. Upstream v1.1.9 IPA segment & coda-release parity
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('mʰa')), ['m', 'h', 'a'], 'Non-stop voiceless aspiration mʰ must decompose into m + h');
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('lʰʰa')), ['l', 'hː', 'a'], 'Non-stop double aspiration lʰʰ must decompose into l + hː');
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('aʰ')), ['a', 'h'], 'Vowel voiceless aspiration aʰ must decompose into a + h');
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('hʰa')), ['h', 'a'], 'Redundant hʰ must normalize to h');
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('mʱa')), ['mʱ', 'a'], 'Breathy murmur mʱ must remain intact');
+assert.deepStrictEqual(Array.from(api.frontend.splitPhoneNotation('sɑːtʰ')), ['s', 'ɑː', 'tʰ'], 'Aspirated coda stop sɑːtʰ must preserve tʰ intact');
+assert.strictEqual(api.frontend.phoneTraits('tʰ').aspirated, true, 'Aspirated coda stop tʰ must carry aspirated trait');
+
 console.log('test_g2p_bundle OK:', JSON.stringify({
   bundleKB: Math.round(bundleCode.length / 1024),
   mandarin: zhIpa,

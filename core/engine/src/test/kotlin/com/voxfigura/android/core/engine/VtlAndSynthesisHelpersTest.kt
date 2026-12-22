@@ -806,4 +806,158 @@ class VtlAndSynthesisHelpersTest {
         assertEquals("phone_boundary", chunksE[0].cutReason)
         assertEquals(240, chunksE[0].endFrame)
     }
+
+    @Test
+    fun `v1_1_9 coda glottal stop sealing silence isolation sinological alignment aspiration taper and double aspiration`() {
+        // 1. isUnreleasedCodaGlottalStop strictly separates coda `ʔ` from onset / standalone / released intervocalic `ʔ`
+        val onsetSpans = listOf(
+            AnnotationSpanInput(0, 12, 0, 2880, "sil", "silence"),
+            AnnotationSpanInput(12, 18, 2880, 4320, "ʔ", "closure"),
+            AnnotationSpanInput(18, 20, 4320, 4800, "ʔ", "release"),
+            AnnotationSpanInput(20, 52, 4800, 12480, "a", "normal"),
+        )
+        assertFalse(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(onsetSpans, 1))
+
+        val intervSpans = listOf(
+            AnnotationSpanInput(0, 32, 0, 7680, "a", "normal"),
+            AnnotationSpanInput(32, 40, 7680, 9600, "ʔ", "closure"),
+            AnnotationSpanInput(40, 42, 9600, 10080, "ʔ", "release"),
+            AnnotationSpanInput(42, 74, 10080, 17760, "a", "normal"),
+        )
+        assertFalse(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(intervSpans, 1))
+
+        val codaSilClosure = listOf(
+            AnnotationSpanInput(0, 32, 0, 7680, "ə", "normal"),
+            AnnotationSpanInput(32, 40, 7680, 9600, "ʔ", "closure"),
+            AnnotationSpanInput(40, 64, 9600, 15360, "sil", "silence"),
+        )
+        assertTrue(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(codaSilClosure, 1))
+
+        val codaSilNormal = listOf(
+            AnnotationSpanInput(0, 32, 0, 7680, "ə", "normal"),
+            AnnotationSpanInput(32, 40, 7680, 9600, "ʔ", "normal"),
+            AnnotationSpanInput(40, 64, 9600, 15360, "sil", "silence"),
+        )
+        assertTrue(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(codaSilNormal, 1))
+
+        val codaConnClosure = listOf(
+            AnnotationSpanInput(0, 32, 0, 7680, "ə", "normal"),
+            AnnotationSpanInput(32, 40, 7680, 9600, "ʔ", "closure"),
+            AnnotationSpanInput(40, 72, 9600, 17280, "ə", "normal"),
+        )
+        assertTrue(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(codaConnClosure, 1))
+
+        val codaConnNormal = listOf(
+            AnnotationSpanInput(0, 32, 0, 7680, "ə", "normal"),
+            AnnotationSpanInput(32, 40, 7680, 9600, "ʔ", "normal"),
+            AnnotationSpanInput(40, 72, 9600, 17280, "ə", "normal"),
+        )
+        assertFalse(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(codaConnNormal, 1))
+
+        // 2. 200 Hz zero-pressure helper zeroes PR and adducts glottis on coda `ʔ` without touching vowel
+        val pr200 = FloatArray(64) { 950f }
+        val ra200 = FloatArray(64) { 0.2f }
+        val xb200 = FloatArray(64) { 0.12f }
+        val xt200 = FloatArray(64) { 0.12f }
+        val ca200 = FloatArray(64) { 0.06f }
+        val mod = CoreSynthesisPipeline.applyUnreleasedZeroPressureAndRa200hz(pr200, ra200, codaSilClosure, xb200, xt200, ca200)
+        assertTrue(mod[32])
+        for (k in 32 until 40) {
+            assertEquals(0f, pr200[k], 1e-6f)
+            assertTrue(xb200[k] <= 0.045f + 1e-6f)
+            assertTrue(xt200[k] <= 0.045f + 1e-6f)
+            assertTrue(ca200[k] <= 0.015f + 1e-6f)
+            assertTrue(ra200[k] <= -0.04f + 1e-6f)
+        }
+        assertEquals(950f, pr200[10], 1e-6f)
+
+        val frameT50 = DoubleArray(16) { (it * 4 + 2).toDouble() / 200.0 }
+        val codaMask = CoreSynthesisPipeline.computeCodaGlottalMask50hz(codaSilClosure, frameT50, 16)
+        assertTrue(codaMask[8] && codaMask[9])
+        assertFalse(codaMask[5])
+
+        // 3. Sinological alveolo-palatal alignment
+        assertEquals("tʲ", CoreSynthesisPipeline.alignSinologicalAlveoloPalatal("ȶ"))
+        assertEquals("tʲʰ", CoreSynthesisPipeline.alignSinologicalAlveoloPalatal("ȶʰ"))
+        assertEquals("dʲ", CoreSynthesisPipeline.alignSinologicalAlveoloPalatal("ȡ"))
+        assertEquals("ɲ", CoreSynthesisPipeline.alignSinologicalAlveoloPalatal("ȵ"))
+        assertEquals("tɕʰ", CoreSynthesisPipeline.alignSinologicalAlveoloPalatal("tɕʰ"))
+
+        // 4. Cross-silence isolation (>= 160 ms gap splits with zero-overlap silence boundaries; <= 145 ms space stays bridged)
+        val xBase54 = FloatArray(54 * 33) { 0f } // neutral PR (~800 Pa)
+        val longGapSpans = listOf(
+            AnnotationSpanInput(0, 20, 0, 4800, "sil", "silence"),
+            AnnotationSpanInput(20, 95, 4800, 22800, "ɑ", "normal"),
+            AnnotationSpanInput(95, 131, 22800, 31440, "sil", "silence"), // 180 ms -> 9 frames @ 50 Hz
+            AnnotationSpanInput(131, 195, 31440, 46800, "n", "normal"),
+            AnnotationSpanInput(195, 216, 46800, 51840, "sil", "silence"),
+        )
+        val chunksLong = CoreSynthesisPipeline.planIpa2TractChunks(54, xBase54, longGapSpans, stepHz = 200)
+        assertEquals(2, chunksLong.size)
+        assertEquals("silence_isolate", chunksLong[0].cutReason)
+        assertTrue(chunksLong[0].rightIsSilence)
+        assertTrue(chunksLong[1].leftIsSilence)
+        assertEquals(chunksLong[0].endFrame, chunksLong[1].startFrame)
+        assertTrue(chunksLong[0].endFrame in 25..31)
+
+        // Short inter-word pause (120 ms = 6 frames @ 50 Hz < 8) must NOT split
+        val shortGapSpans = listOf(
+            AnnotationSpanInput(0, 20, 0, 4800, "sil", "silence"),
+            AnnotationSpanInput(20, 95, 4800, 22800, "ɑ", "normal"),
+            AnnotationSpanInput(95, 119, 22800, 28560, "sil", "silence"), // 120 ms -> 6 frames @ 50 Hz
+            AnnotationSpanInput(119, 195, 28560, 46800, "n", "normal"),
+            AnnotationSpanInput(195, 216, 46800, 51840, "sil", "silence"),
+        )
+        val chunksShort = CoreSynthesisPipeline.planIpa2TractChunks(54, xBase54, shortGapSpans, stepHz = 200)
+        assertEquals(1, chunksShort.size)
+
+        // Disabled when isolateSilenceFrames == 0 (e.g. referenceInpaint mode)
+        val chunksDisabled = CoreSynthesisPipeline.planIpa2TractChunks(54, xBase54, longGapSpans, stepHz = 200, isolateSilenceFrames = 0)
+        assertEquals(1, chunksDisabled.size)
+
+        // 5. Pre-pausal coda aspiration smooth aerodynamic pressure decay on [ɑːʈʰ]
+        val size200 = 135
+        val sampleIdx = IntArray((size200 + 3) / 4) { t -> minOf(t * 4 + 2, size200 - 1) }
+        val n50Taper = sampleIdx.size
+        val m33Taper = FloatArray(n50Taper * 33) { idx -> if (idx % 33 == 20) 900f else M33Contract.M33_NEUTRAL[idx % 33] }
+        val prTaper200 = FloatArray(size200) { k -> if (k in 20 until 95) 900f else 0f }
+        val vTaper = FloatArray(n50Taper) { t -> if (sampleIdx[t] in 20 until 68) 1f else 0f }
+        val zeroSilTaper = BooleanArray(n50Taper) { t -> sampleIdx[t] < 20 || sampleIdx[t] >= 95 }
+        val zeroPrTaper = BooleanArray(size200) { k -> k < 20 || k >= 95 }
+        val locksEmpty = FloatArray(size200 * 27)
+        val soloSpans = listOf(
+            AnnotationSpanInput(0, 20, 0, 4800, "sil", "silence", voiced = false),
+            AnnotationSpanInput(20, 68, 4800, 16320, "ɑ", "normal", voiced = true),
+            AnnotationSpanInput(68, 80, 16320, 19200, "ʈʰ", "closure", voiced = false),
+            AnnotationSpanInput(80, 85, 19200, 20400, "ʈʰ", "release", voiced = false),
+            AnnotationSpanInput(85, 95, 20400, 22800, "ʈʰ", "aspiration", voiced = false),
+            AnnotationSpanInput(95, 135, 22800, 32400, "sil", "silence", voiced = false),
+        )
+        CoreSynthesisPipeline.applyPauseEdgeTapering(
+            m33Final50 = m33Taper,
+            pr200Out = prTaper200,
+            voicedFinal50 = vTaper,
+            zeroSil50 = zeroSilTaper,
+            zeroPr200 = zeroPrTaper,
+            spans = soloSpans,
+            sampleIdx50 = sampleIdx,
+            locks200 = locksEmpty,
+            keepRef200 = null,
+            useRefInpaint = false,
+        )
+        val prRel = m33Taper[20 * 33 + 20] // center 82 (release)
+        val prAspTail = m33Taper[23 * 33 + 20] // center 94 (aspiration tail)
+        assertEquals(900f, prRel, 1e-4f)
+        assertTrue("Expected pre-pausal aspiration tail decay < 0.25 * rel, got $prAspTail vs $prRel", prAspTail < prRel * 0.25f)
+        assertTrue("Expected soft whisper tail on frame 95 > 0", prTaper200[95] > 0f && prTaper200[95] < 100f)
+
+        // 6. Double aspiration `ʰʰ` / `ʱʱ` lengthening over single `ʰ` / `ʱ`
+        val dSingle = ProsodyLogicHelpers.adjustStrongAspirationDurationMs("tʰ", 80.0, 1.0)
+        val dDouble = ProsodyLogicHelpers.adjustStrongAspirationDurationMs("tʰʰ", 80.0, 1.0)
+        val dBreathyDouble = ProsodyLogicHelpers.adjustStrongAspirationDurationMs("bʱʱ", 150.0, 1.0)
+        assertEquals(80.0, dSingle, 1e-6)
+        assertEquals(135.0, dDouble, 1e-6) // max(80*1.42=113.6, 80+55=135)
+        assertEquals(213.0, dBreathyDouble, 1e-6) // max(150*1.42=213, 150+55=205)
+        assertEquals(750.0, ProsodyLogicHelpers.adjustStrongAspirationDurationMs("tʰʰ", 650.0, 1.0), 1e-6)
+    }
 }

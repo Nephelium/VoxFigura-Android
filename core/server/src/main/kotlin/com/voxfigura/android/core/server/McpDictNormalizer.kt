@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.text.Normalizer
 
-internal const val MCPDICT_CLEANER_VERSION = 3
+internal const val MCPDICT_CLEANER_VERSION = 4
 internal const val APK_DB_MEMBER = "assets/databases/mcpdict.db"
 internal const val MAX_APK_DB_UNCOMPRESSED_BYTES = 1_500_000_000L
 
@@ -38,6 +38,8 @@ internal data class McpDictReading(
     val toneName: String,
     val variantTag: String,
     val note: String,
+    val tags: List<String> = emptyList(),
+    val gloss: String = "",
 )
 
 internal data class McpDictDialectRecord(
@@ -327,6 +329,17 @@ internal object McpDictNormalizer {
         "?" to "存疑",
     )
 
+    private val VARIANT_CODE_TO_TAG: Map<String, String> = mapOf(
+        "=" to "wen",
+        "-" to "bai",
+        "\\" to "colloquial",
+        "/" to "written",
+        "+" to "alt",
+        "*" to "vulgar",
+        "@" to "xundu",
+        "?" to "uncertain",
+    )
+
     private val VARIANT_PRIORITY: Map<String, Int> = mapOf(
         "" to 0,
         "-" to 1,
@@ -338,6 +351,112 @@ internal object McpDictNormalizer {
         "@" to 5,
         "?" to 6,
     )
+
+    private val TECH_NOTE_PREFIX_RE = Regex("^(?:原式|原调值|原調值|多调值|多調值|连读|連讀|未定义调类|未定義調類|变调|變調|又音)[:：]")
+    private val PURE_TONE_NOTE_RE = Regex("^(?:[阴陰阳陽]?[平上去入][声聲]?|轻声|輕聲|调值|調值)$")
+    private val NOTE_SPLIT_RE = Regex("[,，、;；·\\s/]+")
+    private val SINGLE_CHAR_NOTE_TAG: Map<String, String> = mapOf(
+        "文" to "wen",
+        "白" to "bai",
+        "老" to "old",
+        "旧" to "old",
+        "舊" to "old",
+        "新" to "new",
+        "又" to "alt",
+        "俗" to "vulgar",
+        "训" to "xundu",
+        "訓" to "xundu",
+        "口" to "colloquial",
+        "书" to "written",
+        "書" to "written",
+    )
+    private val TWO_CHAR_COMBO_TAGS: Map<String, List<String>> = mapOf(
+        "老文" to listOf("old", "wen"),
+        "老白" to listOf("old", "bai"),
+        "新文" to listOf("new", "wen"),
+        "新白" to listOf("new", "bai"),
+        "旧文" to listOf("old", "wen"),
+        "舊文" to listOf("old", "wen"),
+        "旧白" to listOf("old", "bai"),
+        "舊白" to listOf("old", "bai"),
+        "文老" to listOf("wen", "old"),
+        "白老" to listOf("bai", "old"),
+        "文新" to listOf("wen", "new"),
+        "白新" to listOf("bai", "new"),
+        "文旧" to listOf("wen", "old"),
+        "文舊" to listOf("wen", "old"),
+        "白旧" to listOf("bai", "old"),
+        "白舊" to listOf("bai", "old"),
+        "又文" to listOf("alt", "wen"),
+        "又白" to listOf("alt", "bai"),
+        "文又" to listOf("wen", "alt"),
+        "白又" to listOf("bai", "alt"),
+        "老又" to listOf("old", "alt"),
+        "新又" to listOf("new", "alt"),
+        "俗白" to listOf("vulgar", "bai"),
+        "白俗" to listOf("bai", "vulgar"),
+        "老俗" to listOf("old", "vulgar"),
+        "次文" to listOf("wen"),
+        "次白" to listOf("bai"),
+        "古文" to listOf("old", "wen"),
+        "今文" to listOf("new", "wen"),
+        "古白" to listOf("old", "bai"),
+        "今白" to listOf("new", "bai"),
+    )
+    private val MULTI_CHAR_NOTE_PATTERNS: List<Pair<Regex, String>> = listOf(
+        Regex("文[读讀音]|[读讀][书書]音|文言音?") to "wen",
+        Regex("白[读讀音]|[话話]音|白[话話]音?") to "bai",
+        Regex("老派|老[读讀音]|旧派|舊派|旧[读讀音]|舊[读讀音]|古[读讀音]|[传傳][统統][读讀音]") to "old",
+        Regex("新派|新[读讀音]|青派|青年[读讀音]?|少派") to "new",
+        Regex("又[读讀音]|亦[读讀音]|或[读讀音]") to "alt",
+        Regex("俗[读讀音]") to "vulgar",
+        Regex("[训訓][读讀音]") to "xundu",
+        Regex("口[语語]音?") to "colloquial",
+        Regex("[书書]面[语語音]?") to "written",
+        Regex("存疑|待考") to "uncertain",
+    )
+    private val PURE_MULTI_LAYER_SEG_RE = Regex(
+        "^(?:老派|新派|旧派|舊派|青派|青年|少派|[传傳][统統]|文[读讀音]?|白[读讀音]?|[读讀][书書]音|[话話]音|" +
+            "老[读讀音]?|新[读讀音]?|旧[读讀音]?|舊[读讀音]?|古[读讀音]|又[读讀音]?|亦[读讀音]|或[读讀音]|" +
+            "俗[读讀音]?|[训訓][读讀音]?|口[语語]音?|[书書]面[语語音]?|存疑|待考|次文|次白)+$",
+    )
+
+    /** 1:1 mirror of `extract_reading_tags_from_note` in upstream `engine/mcpdict_bridge.py`. */
+    fun extractReadingTagsFromNote(rawNote: String?): Pair<List<String>, String> {
+        val text = rawNote?.trim().orEmpty()
+        if (text.isEmpty()) return emptyList<String>() to ""
+        val tags = ArrayList<String>()
+        val kept = ArrayList<String>()
+        fun addTag(tag: String) {
+            if (tag.isNotEmpty() && tag !in tags) tags.add(tag)
+        }
+        for (segRaw in NOTE_SPLIT_RE.split(text)) {
+            val seg = segRaw.trim()
+            if (seg.isEmpty()) continue
+            if (TECH_NOTE_PREFIX_RE.containsMatchIn(seg) || PURE_TONE_NOTE_RE.matches(seg)) continue
+            val single = SINGLE_CHAR_NOTE_TAG[seg]
+            if (single != null) {
+                addTag(single)
+                continue
+            }
+            val combo = TWO_CHAR_COMBO_TAGS[seg]
+            if (combo != null) {
+                for (t in combo) addTag(t)
+                continue
+            }
+            var matched = false
+            for ((pat, tag) in MULTI_CHAR_NOTE_PATTERNS) {
+                if (pat.containsMatchIn(seg)) {
+                    addTag(tag)
+                    matched = true
+                }
+            }
+            if (matched && PURE_MULTI_LAYER_SEG_RE.matches(seg)) continue
+            kept.add(seg)
+        }
+        val gloss = kept.joinToString(" · ").take(40).trim()
+        return tags to gloss
+    }
 
     private val CHAO_MAP: Map<Char, Char> = mapOf(
         '1' to '˩',
@@ -369,7 +488,7 @@ internal object McpDictNormalizer {
     private val ASCII_ONLY_READING_RE = Regex("^[a-z0-9\\s,'\\-./=\\\\+*?@]+$", RegexOption.IGNORE_CASE)
     private val IPA_EXCLUSIVE_RE = Regex("[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]")
     private val HAN_RE = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\x{20000}-\\x{3347F}]")
-    private val NON_IPA_SCRIPT_RE = Regex("[\\u3040-\\u30FF\\u3100-\\u312F\\uAC00-\\uD7AF\\u1100-\\u11FF\\u0102\\u0103\\u0110\\u0111\\u01A0\\u01A1\\u01AF\\u01B0\\u1EA0-\\u1EF9]")
+    private val NON_IPA_SCRIPT_RE = Regex("[\\u3040-\\u30FF\\u3100-\\u312F\\uAC00-\\uD7AF\\u1100-\\u11FF\\u0110\\u0111\\u01A0\\u01A1\\u01AF\\u01B0\\u1EA0-\\u1EBB\\u1EBE-\\u1EF7]")
     private val UNREGISTERED_SUPER_RE = Regex("[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵑᵐᵇᵊⱼᶶᵃᵉᵒᵋᵓ]")
     private const val VOWEL_CHAR_CLASS = "aeiouɑɔəɛɪʊɯʌæøœyɿʅʮʯɨʉɜɞɐɒɘɵɶɤᴀᴇɚɝ"
     private val HAS_ORDINARY_VOWEL_RE = Regex("[$VOWEL_CHAR_CLASS]")
@@ -382,7 +501,7 @@ internal object McpDictNormalizer {
     private val OUTER_PAREN_RE = Regex("(\\{[^}]*\\}|\\([^)]*\\)|（[^）]*）|\\[[^\\]]*\\]|〚[^〛]*〛)")
     private val PURE_CHAO_PAREN_RE = Regex("^[(\\（]([1-5˩˨˧˦˥⁰\\-~/]+)[)\\）]$")
     private val TONE_CHARS_TAIL_RE = Regex("([˩˨˧˦˥⁰]+)$")
-    private val TRAILING_VARIANT_RE = Regex("([=\\\\/+*?@-])$")
+    private val TRAILING_VARIANT_RE = Regex("([=\\\\/+*?@-]+)$")
     private val TRAILING_TONE_RUN_RE = Regex("(\\d+[a-z]?)$", RegexOption.IGNORE_CASE)
     private val SUPERSCRIPT_DIGITS_RE = Regex("[¹²³⁴⁵]+")
     private val ASCII_DIGIT_OR_CTRL_RE = Regex("[0-9\\u0000-\\u001F]")
@@ -559,6 +678,7 @@ internal object McpDictNormalizer {
         for (rawTok in chunks) {
             if (rawTok.isEmpty() || rawTok in setOf("□", "-", "—")) continue
             val notes = ArrayList<String>()
+            val parenNotes = ArrayList<String>()
             var sandhiSuffix = ""
 
             // Step 1: Extract outer annotations (preserving trailing pure Chao sandhi parens)
@@ -571,20 +691,38 @@ internal object McpDictNormalizer {
                     ""
                 } else {
                     val innerClean = seg.substring(1, seg.length - 1).trim()
-                    if (innerClean.isNotEmpty()) notes.add(innerClean)
+                    if (innerClean.isNotEmpty()) {
+                        notes.add(innerClean)
+                        parenNotes.add(innerClean)
+                    }
                     ""
                 }
             }.trim()
             if (body.isEmpty()) continue
 
-            // Step 3: Variant marker extraction
+            // Step 3: Variant marker & layer tag extraction
             var variantCode = ""
+            val readingTags = ArrayList<String>()
             val mVar = TRAILING_VARIANT_RE.find(body)
             if (mVar != null) {
-                variantCode = mVar.groupValues[1]
-                body = body.substring(0, body.length - 1).trim()
-                val vLabel = VARIANT_TAG_LABELS[variantCode].orEmpty()
-                if (vLabel.isNotEmpty()) notes.add(vLabel)
+                val run = mVar.groupValues[1]
+                variantCode = if (run.isNotEmpty()) run[0].toString() else ""
+                body = body.substring(0, body.length - run.length).trim()
+                for (ch in run) {
+                    val key = ch.toString()
+                    val cTag = VARIANT_CODE_TO_TAG[key].orEmpty()
+                    if (cTag.isNotEmpty() && cTag !in readingTags) readingTags.add(cTag)
+                    val vLabel = VARIANT_TAG_LABELS[key].orEmpty()
+                    if (vLabel.isNotEmpty()) notes.add(vLabel)
+                }
+            }
+            val glossParts = ArrayList<String>()
+            for (pNote in parenNotes) {
+                val (pTags, pGloss) = extractReadingTagsFromNote(pNote)
+                for (t in pTags) {
+                    if (t !in readingTags) readingTags.add(t)
+                }
+                if (pGloss.isNotEmpty() && pGloss !in glossParts) glossParts.add(pGloss)
             }
 
             // Normalize superscript digits first
@@ -715,6 +853,8 @@ internal object McpDictNormalizer {
                         toneName = toneName,
                         variantTag = VARIANT_TAG_LABELS[variantCode].orEmpty(),
                         note = dedupNotes.joinToString("；"),
+                        tags = readingTags.toList(),
+                        gloss = glossParts.joinToString(" · ").take(40),
                     ),
                 ),
             )
@@ -897,10 +1037,19 @@ internal object McpDictNormalizer {
                 .replace('〉', '>')
             val mVar = TRAILING_VARIANT_RE.find(body)
             var vTag = ""
+            val ocTags = ArrayList<String>()
+            val ocGlossParts = ArrayList<String>()
             if (mVar != null) {
-                vTag = VARIANT_TAG_LABELS[mVar.groupValues[1]].orEmpty()
-                if (vTag.isNotEmpty()) notes.add(vTag)
-                body = body.substring(0, body.length - 1)
+                val run = mVar.groupValues[1]
+                vTag = VARIANT_TAG_LABELS[if (run.isNotEmpty()) run[0].toString() else ""].orEmpty()
+                for (ch in run) {
+                    val key = ch.toString()
+                    val cTag = VARIANT_CODE_TO_TAG[key].orEmpty()
+                    if (cTag.isNotEmpty() && cTag !in ocTags) ocTags.add(cTag)
+                    val lbl = VARIANT_TAG_LABELS[key].orEmpty()
+                    if (lbl.isNotEmpty()) notes.add(lbl)
+                }
+                body = body.substring(0, body.length - run.length)
             }
             body = OUTER_PAREN_RE.replace(body) { m ->
                 val seg = m.value
@@ -910,7 +1059,14 @@ internal object McpDictNormalizer {
                     seg
                 } else {
                     val inner = seg.substring(1, seg.length - 1).trim()
-                    if (inner.isNotEmpty()) notes.add(inner)
+                    if (inner.isNotEmpty()) {
+                        notes.add(inner)
+                        val (pTags, pGloss) = extractReadingTagsFromNote(inner)
+                        for (t in pTags) {
+                            if (t !in ocTags) ocTags.add(t)
+                        }
+                        if (pGloss.isNotEmpty() && pGloss !in ocGlossParts) ocGlossParts.add(pGloss)
+                    }
                     ""
                 }
             }
@@ -958,6 +1114,8 @@ internal object McpDictNormalizer {
                     toneName = "",
                     variantTag = vTag,
                     note = notes.filter { it.isNotEmpty() }.joinToString(" · "),
+                    tags = ocTags.toList(),
+                    gloss = ocGlossParts.joinToString(" · ").take(40),
                 ),
             )
         }

@@ -906,7 +906,11 @@ class CoreSynthesisPipeline(
             pos4[gS0 * 4 + 2] = 1f
             pos4[(gS1 - 1) * 4 + 3] = 1f
 
-            val feat32 = if (!repSilent) IpaPhonetics32.ipaToPhonFeatures32(IpaPhonetics32.canonicalizeIpaLookup(rep.ipa)) else FloatArray(32)
+            val feat32 = if (!repSilent) {
+                IpaPhonetics32.ipaToPhonFeatures32(alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(rep.ipa)))
+            } else {
+                FloatArray(32)
+            }
             if (!repSilent) {
                 for (idx in gS0 until gS1) System.arraycopy(feat32, 0, pf32, idx * 32, 32)
             }
@@ -922,12 +926,13 @@ class CoreSynthesisPipeline(
             val hasSepRelAndAsp = group.any { it.phase == "release" } && group.any { it.phase == "aspiration" }
             for (seg in group) {
                 val segSilent = seg.phase == "silence" || seg.ipa == "sil"
-                val effIpa = if (segSilent) "sil" else IpaPhonetics32.canonicalizeIpaLookup(seg.ipa)
+                val effIpa = if (segSilent) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(seg.ipa))
                 val segStartSec = seg.startSample.toDouble() / 48_000.0
                 val segEndSec = seg.endSample.toDouble() / 48_000.0
                 val isRel = seg.phase in setOf("release", "aspiration", "nasal_release", "lateral_release")
                 val isCl = seg.phase in setOf("closure", "nasal_release", "lateral_release")
-                val isAsp = seg.phase == "aspiration" || (seg.phase == "release" && effIpa.contains('ʰ'))
+                val isStopOrAff = !segSilent && IpaPhonetics32.isIpaStopOrAffricate(effIpa)
+                val isAsp = seg.phase == "aspiration" || (seg.phase == "release" && isStopOrAff && effIpa.contains('ʰ'))
                 val segVoiced = !segSilent && (seg.voiced ?: IpaPhonetics32.isIpaVoiced(effIpa))
 
                 val subIndices = collectFramesInRange(frameT50, segStartSec, segEndSec)
@@ -1160,20 +1165,34 @@ class CoreSynthesisPipeline(
                     if (isAsp && !segVoiced && !isCl) {
                         val nextGroup = spanGroups.getOrNull(gIdx + 1)
                         val nextSeg = nextGroup?.firstOrNull()
-                        val nextIsVowel = nextSeg != null &&
-                            nextSeg.phase != "silence" && nextSeg.ipa != "sil" &&
-                            IpaPhonetics32.isVowelOrSyllabic(nextSeg.ipa)
+                        val nextIsSil = nextSeg == null || nextSeg.phase == "silence" || nextSeg.ipa == "sil"
+                        val nextIsVowel = nextSeg != null && !nextIsSil && IpaPhonetics32.isVowelOrSyllabic(nextSeg.ipa)
                         if (!nextIsVowel) {
                             val aspSrc = FloatArray(spanLen * 13)
                             val aspPin = FloatArray(spanLen * 13)
+                            val isAspOnly = (s0 until s1).any { phase4[it * 4 + 2] > 0.5f } &&
+                                (s0 until s1).none { phase4[it * 4 + 1] > 0.5f }
+                            val poseAspGN = rawBase33[s0 * 33 + 30]
+                            val gentleAspGN = min(-0.82f, max(poseAspGN, poseAspGN + 0.06f))
                             for (r in 0 until spanLen) {
                                 System.arraycopy(rawBase33, s0 * 33 + 20, aspSrc, r * 13, 13)
-                                aspSrc[r * 13] = max(aspSrc[r * 13], 0.20f)
-                                aspSrc[r * 13 + 5] = min(aspSrc[r * 13 + 5], -0.04f)
-                                aspSrc[r * 13 + 10] = max(aspSrc[r * 13 + 10], -0.80f)
-                                aspPin[r * 13] = 0.72f
-                                aspPin[r * 13 + 5] = 0.85f
-                                aspPin[r * 13 + 10] = 0.65f
+                                if (!nextIsSil) {
+                                    aspSrc[r * 13] = max(aspSrc[r * 13], 0.20f)
+                                    aspSrc[r * 13 + 5] = min(aspSrc[r * 13 + 5], -0.04f)
+                                    aspSrc[r * 13 + 10] = max(aspSrc[r * 13 + 10], -0.80f)
+                                    aspPin[r * 13] = 0.72f
+                                    aspPin[r * 13 + 5] = 0.85f
+                                    aspPin[r * 13 + 10] = 0.65f
+                                } else {
+                                    aspSrc[r * 13 + 5] = min(aspSrc[r * 13 + 5], -0.04f)
+                                    aspPin[r * 13 + 5] = 0.85f
+                                    if (!isAspOnly) {
+                                        aspSrc[r * 13] = max(aspSrc[r * 13], 0.15f)
+                                        aspSrc[r * 13 + 10] = max(aspSrc[r * 13 + 10], gentleAspGN)
+                                        aspPin[r * 13] = 0.65f
+                                        aspPin[r * 13 + 10] = 0.45f
+                                    }
+                                }
                             }
                             deferredSrcPins.add(DeferredSrcPin(s0, s1, aspSrc, aspPin))
                         }
@@ -1362,6 +1381,7 @@ class CoreSynthesisPipeline(
         }
 
         val ipaAnchorPrefix = req.timbreAnchor?.let { TimbreAnchorSupport.buildIpa2TractAnchorPrefix(it) }
+        val isolateSilFrames = if (useRefInpaint) 0 else SILENCE_ISOLATE_FRAMES
         val outBaseNorm = runIpa2TractChunked(
             modelFile = ipa2TractFile,
             cond108 = cond108,
@@ -1369,6 +1389,9 @@ class CoreSynthesisPipeline(
             pinMask33 = pinMask33,
             tCount = n50,
             anchorPrefix = ipaAnchorPrefix,
+            spans = req.spans,
+            stepHz = req.stepHz,
+            isolateSilenceFrames = isolateSilFrames,
         )
         val tractLk50Flat17 = FloatArray(n50 * 17) { idx ->
             val t = idx / 17
@@ -1390,6 +1413,9 @@ class CoreSynthesisPipeline(
             anchor50 = anchor50,
             tCount = n50,
             anchorPrefix = ipaAnchorPrefix,
+            spans = req.spans,
+            stepHz = req.stepHz,
+            isolateSilenceFrames = isolateSilFrames,
         )
 
         if (tract2AreaFile != null) {
@@ -1529,6 +1555,34 @@ class CoreSynthesisPipeline(
             applyCreakIrregularityToSynthesis50Hz(m33Final, f0Final, voicedFinal, activeCreak, n50)
         }
 
+        // Smooth aerodynamic pause-edge tapering (including pre-pausal coda aspiration decay)
+        val zeroPr200 = BooleanArray(size) { k -> silenceMask200[k] || req.pressurePa[k] <= 0f }
+        applyPauseEdgeTapering(
+            m33Final50 = m33Final,
+            pr200Out = pr200Out,
+            voicedFinal50 = voicedFinal,
+            zeroSil50 = zeroSil50,
+            zeroPr200 = zeroPr200,
+            spans = req.spans,
+            sampleIdx50 = sample,
+            locks200 = locks200,
+            keepRef200 = keepRef200,
+            useRefInpaint = useRefInpaint,
+        )
+
+        // Exact 50 Hz unreleased coda glottal stop `ʔ` mask (matches upstream keyframe_lite.py)
+        val codaGlot50 = computeCodaGlottalMask50hz(req.spans, frameT50, n50, m33UnvClean50)
+        for (t in 0 until n50) {
+            if (!codaGlot50[t]) continue
+            val s = sample[t]
+            val lOff = s * 27
+            val glottisLocked = (19 until 27).any { locks200[lOff + it] > 1e-3f }
+            val refKept = useRefInpaint && keepRef200[s] > 1e-3f
+            if (zeroSil50[t] || locks200[lOff + 18] > 1e-3f || glottisLocked || anchor50[t] || refKept || voqsS14Mask50[t]) {
+                codaGlot50[t] = false
+            }
+        }
+
         // Snapshot acoustic M33 before bell/VoQS/trill overlays for decoupled visual retargeting
         val m33PreVis50: FloatArray? = if (req.synthMode == "neural") m33Final.copyOf() else null
 
@@ -1603,6 +1657,15 @@ class CoreSynthesisPipeline(
                     m33Final[base + 25] = min(m33Final[base + 25], -0.04f)
                 }
             }
+            if (codaGlot50[t]) {
+                m33Final[base + 20] = 0f
+                m33Final[base + 21] = min(m33Final[base + 21], 0.045f)
+                m33Final[base + 22] = min(m33Final[base + 22], 0.045f)
+                m33Final[base + 23] = min(m33Final[base + 23], 0.015f)
+                m33Final[base + 25] = min(m33Final[base + 25], -0.04f)
+                m33Final[base + 30] = 0f
+                voicedFinal[t] = 0f
+            }
             for (j in 0 until 33) {
                 m33Final[base + j] = m33Final[base + j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
             }
@@ -1673,6 +1736,9 @@ class CoreSynthesisPipeline(
         anchor50: BooleanArray?,
         tCount: Int,
         anchorPrefix: Ipa2TractAnchorPrefix? = null,
+        spans: List<AnnotationSpanInput> = emptyList(),
+        stepHz: Int = 200,
+        isolateSilenceFrames: Int = SILENCE_ISOLATE_FRAMES,
     ): FloatArray {
         val guardNeeded = allowGuard && (0 until tCount).any { t ->
             val srcPinMax = (21 until 33).maxOf { pinMask33[t * 33 + it] }
@@ -1704,6 +1770,9 @@ class CoreSynthesisPipeline(
             pinMask33 = pinMask33,
             tCount = tCount,
             anchorPrefix = modalAnchorPrefix,
+            spans = spans,
+            stepHz = stepHz,
+            isolateSilenceFrames = isolateSilenceFrames,
         )
         return HighF0ModalGuard.mergeModalAndTractOutputs(
             outBaseNorm = outBaseNorm,
@@ -2603,7 +2672,8 @@ class CoreSynthesisPipeline(
                 phoneInSylIdx++
             }
             val rawDurMs = (80.0 * exp(logDur[i].toDouble()) / max(0.4, speedScale.toDouble())).coerceIn(25.0, 750.0)
-            val totalMs = ProsodyLogicHelpers.adjustTrillDurationMs(lp.ipa, rawDurMs, speedScale.toDouble())
+            val trillMs = ProsodyLogicHelpers.adjustTrillDurationMs(lp.ipa, rawDurMs, speedScale.toDouble())
+            val totalMs = ProsodyLogicHelpers.adjustStrongAspirationDurationMs(lp.ipa, trillMs, speedScale.toDouble())
             val hz0 = semitoneToHz(f0St3[i * 3] * effPitchScale, baseF0Hz)
             val hz1 = semitoneToHz(f0St3[i * 3 + 1] * effPitchScale, baseF0Hz)
             val hz2 = semitoneToHz(f0St3[i * 3 + 2] * effPitchScale, baseF0Hz)
@@ -2844,7 +2914,7 @@ class CoreSynthesisPipeline(
             val gEnd = group.last().endSec
             val (gS0, gS1) = frameSpanIndices(frameTimes, gStart, gEnd, tCount)
             val rep = group.first()
-            val repEffIpa = if (rep.isSil) "sil" else IpaPhonetics32.canonicalizeIpaLookup(rep.ipa)
+            val repEffIpa = if (rep.isSil) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(rep.ipa))
             groupBounds[rep.groupIdx] = gS0 to gS1
             val gSpan = max(1, gS1 - gS0)
             val isOnsetGroup = rep.sylIdx >= 0 && firstNonSilGroupBySyl[rep.sylIdx] == rep.groupIdx
@@ -2900,7 +2970,7 @@ class CoreSynthesisPipeline(
             var lastClEnd = gS0
             val hasSepRelAndAsp = group.any { it.isRelease } && group.any { it.isAspiration && !it.isRelease }
             for (seg in group) {
-                val effIpa = if (seg.isSil) "sil" else IpaPhonetics32.canonicalizeIpaLookup(seg.ipa)
+                val effIpa = if (seg.isSil) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(seg.ipa))
                 val segNfd = if (seg.isSil) "sil" else IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpa))
                 val segIgnored = if (seg.isSil) emptySet() else IpaPhonetics32.computeIgnoredDiacritics(segNfd)
                 val segHasTilde = segNfd.contains('\u0303') && '\u0303' !in segIgnored
@@ -2990,7 +3060,18 @@ class CoreSynthesisPipeline(
                     }
                 }
 
-                if (!seg.isSil) {
+                if (seg.isSil) {
+                    directSpans50.add(
+                        AnnotationSpanInput(
+                            startSample = (seg.startSec * 48_000.0).roundToInt(),
+                            endSample = (seg.endSec * 48_000.0).roundToInt(),
+                            startFrame = s0 * 4,
+                            endFrame = s1 * 4,
+                            ipa = "sil",
+                            phase = "silence",
+                        ),
+                    )
+                } else {
                     if ((feat32[10] >= 0.5f || feat32[12] >= 0.5f) &&
                         feat32[13] < 0.5f &&
                         !segHasTilde &&
@@ -3114,18 +3195,34 @@ class CoreSynthesisPipeline(
                     if (seg.isAspiration && !seg.isVoiced && !seg.isClosure) {
                         val nextGroup = phoneGroups.getOrNull(gIdx + 1)
                         val nextSeg = nextGroup?.firstOrNull()
-                        val nextIsVowel = nextSeg != null && !nextSeg.isSil && IpaPhonetics32.isVowelOrSyllabic(nextSeg.ipa)
+                        val nextIsSil = nextSeg == null || nextSeg.isSil
+                        val nextIsVowel = nextSeg != null && !nextIsSil && IpaPhonetics32.isVowelOrSyllabic(nextSeg.ipa)
                         if (!nextIsVowel) {
                             val aspSrc = FloatArray(span * 13)
                             val aspPin = FloatArray(span * 13)
+                            val isAspOnly = (s0 until s1).any { phase4[it * 4 + 2] > 0.5f } &&
+                                (s0 until s1).none { phase4[it * 4 + 1] > 0.5f }
+                            val poseAspGN = rawBase33[s0 * 33 + 30]
+                            val gentleAspGN = min(-0.82f, max(poseAspGN, poseAspGN + 0.06f))
                             for (r in 0 until span) {
                                 System.arraycopy(rawBase33, s0 * 33 + 20, aspSrc, r * 13, 13)
-                                aspSrc[r * 13] = max(aspSrc[r * 13], 0.20f)
-                                aspSrc[r * 13 + 5] = min(aspSrc[r * 13 + 5], -0.04f)
-                                aspSrc[r * 13 + 10] = max(aspSrc[r * 13 + 10], -0.80f)
-                                aspPin[r * 13] = 0.72f
-                                aspPin[r * 13 + 5] = 0.85f
-                                aspPin[r * 13 + 10] = 0.65f
+                                if (!nextIsSil) {
+                                    aspSrc[r * 13] = max(aspSrc[r * 13], 0.20f)
+                                    aspSrc[r * 13 + 5] = min(aspSrc[r * 13 + 5], -0.04f)
+                                    aspSrc[r * 13 + 10] = max(aspSrc[r * 13 + 10], -0.80f)
+                                    aspPin[r * 13] = 0.72f
+                                    aspPin[r * 13 + 5] = 0.85f
+                                    aspPin[r * 13 + 10] = 0.65f
+                                } else {
+                                    aspSrc[r * 13 + 5] = min(aspSrc[r * 13 + 5], -0.04f)
+                                    aspPin[r * 13 + 5] = 0.85f
+                                    if (!isAspOnly) {
+                                        aspSrc[r * 13] = max(aspSrc[r * 13], 0.15f)
+                                        aspSrc[r * 13 + 10] = max(aspSrc[r * 13 + 10], gentleAspGN)
+                                        aspPin[r * 13] = 0.65f
+                                        aspPin[r * 13 + 10] = 0.45f
+                                    }
+                                }
                             }
                             deferredSrcPins.add(DeferredSrcPin(s0, s1, aspSrc, aspPin))
                         }
@@ -3226,7 +3323,16 @@ class CoreSynthesisPipeline(
             System.arraycopy(pinMask33, t * 33, cond108, dst + 75, 33)
         }
 
-        val outBaseNorm = runIpa2TractChunked(ipa2TractFile, cond108, xBase33, pinMask33, tCount)
+        val outBaseNorm = runIpa2TractChunked(
+            modelFile = ipa2TractFile,
+            cond108 = cond108,
+            xBase33 = xBase33,
+            pinMask33 = pinMask33,
+            tCount = tCount,
+            spans = directSpans50,
+            stepHz = 200,
+            isolateSilenceFrames = SILENCE_ISOLATE_FRAMES,
+        )
         val m33NormOut = runIpa2TractWithHighF0Guard(
             ipa2TractFile = ipa2TractFile,
             cond108 = cond108,
@@ -3239,6 +3345,9 @@ class CoreSynthesisPipeline(
             voLk50 = null,
             anchor50 = null,
             tCount = tCount,
+            spans = directSpans50,
+            stepHz = 200,
+            isolateSilenceFrames = SILENCE_ISOLATE_FRAMES,
         )
 
         // Batched post-inference onset-nasal area repair matching solveAnnotationTrajectory
@@ -3297,6 +3406,7 @@ class CoreSynthesisPipeline(
         val pr200Out = FloatArray(size200) { k -> physFlat[(k / 4).coerceIn(0, tCount - 1) * 33 + 20] }
         val ra200Out = FloatArray(size200) { k -> physFlat[(k / 4).coerceIn(0, tCount - 1) * 33 + 25] }
         val unrelMod200 = applyUnreleasedZeroPressureAndRa200hz(pr200Out, ra200Out, directSpans50)
+        val codaGlot50 = computeCodaGlottalMask50hz(directSpans50, frameTimes, tCount, null)
 
         if (voqsPreset != VoqsPresetId.MODAL) {
             val resolved = poseBank.resolveVoqsPreset(voqsPreset)
@@ -3352,6 +3462,15 @@ class CoreSynthesisPipeline(
                     val creakSrc13 = IpaPhonetics32.CALIBRATED_CREAKY_SOURCE13
                     for (k in 1 until 13) physFlat[base + 20 + k] = creakSrc13[k]
                     physFlat[base + 20] = min(physFlat[base + 20], creakSrc13[0])
+                }
+                if (voqsPreset == VoqsPresetId.MODAL && codaGlot50[t]) {
+                    physFlat[base + 20] = 0f
+                    physFlat[base + 21] = min(physFlat[base + 21], 0.045f)
+                    physFlat[base + 22] = min(physFlat[base + 22], 0.045f)
+                    physFlat[base + 23] = min(physFlat[base + 23], 0.015f)
+                    physFlat[base + 25] = min(physFlat[base + 25], -0.04f)
+                    physFlat[base + 30] = 0f
+                    voicedFinal[t] = 0f
                 }
             }
             for (j in 0 until 33) {
@@ -3506,23 +3625,35 @@ class CoreSynthesisPipeline(
         chunkFrames: Int = 240,
         overlap: Int = 20,
         anchorPrefix: Ipa2TractAnchorPrefix? = null,
+        spans: List<AnnotationSpanInput> = emptyList(),
+        stepHz: Int = 200,
+        isolateSilenceFrames: Int = SILENCE_ISOLATE_FRAMES,
     ): FloatArray {
-        if (tCount <= chunkFrames) {
+        val chunks = planIpa2TractChunks(
+            nFrames = tCount,
+            xBase33 = xBase33,
+            spans = spans,
+            stepHz = stepHz,
+            maxFrames = chunkFrames,
+            isolateSilenceFrames = isolateSilenceFrames,
+        )
+        if (chunks.size <= 1) {
             return runIpa2TractPass(modelFile, cond108, xBase33, pinMask33, tCount, anchorPrefix)
         }
         val out = FloatArray(tCount * 33)
-        var pos = 0
-        while (pos < tCount) {
-            val c0 = max(0, pos - overlap)
-            val c1 = min(tCount, pos + chunkFrames)
-            val cLen = c1 - c0
-            val cCond = cond108.copyOfRange(c0 * 108, c1 * 108)
-            val cBase = xBase33.copyOfRange(c0 * 33, c1 * 33)
-            val cPin = pinMask33.copyOfRange(c0 * 33, c1 * 33)
-            val chunkOut = runIpa2TractPass(modelFile, cCond, cBase, cPin, cLen, anchorPrefix)
-            val keepStart = pos - c0
-            System.arraycopy(chunkOut, keepStart * 33, out, pos * 33, (cLen - keepStart) * 33)
-            pos = c1
+        for (ch in chunks) {
+            // Zero overlap across explicit silence boundaries eliminates cross-silence Conformer coarticulation leakage.
+            val padL = if (ch.leftIsSilence) 0 else min(overlap, ch.startFrame)
+            val padR = if (ch.rightIsSilence) 0 else min(overlap, tCount - ch.endFrame)
+            val slA = ch.startFrame - padL
+            val slB = ch.endFrame + padR
+            val slLen = slB - slA
+            if (slLen <= 0) continue
+            val cCond = cond108.copyOfRange(slA * 108, slB * 108)
+            val cBase = xBase33.copyOfRange(slA * 33, slB * 33)
+            val cPin = pinMask33.copyOfRange(slA * 33, slB * 33)
+            val chunkOut = runIpa2TractPass(modelFile, cCond, cBase, cPin, slLen, anchorPrefix)
+            System.arraycopy(chunkOut, padL * 33, out, ch.startFrame * 33, ch.numFrames * 33)
         }
         return out
     }
@@ -4072,6 +4203,158 @@ class CoreSynthesisPipeline(
         const val MIN_TAIL_FRAMES = 50                // 1.0 s minimum trailing chunk
         const val SILENCE_PR_PA_THRESHOLD = 1.5       // <= 1.5 Pa considered silence valley (15.0 dPa)
         const val MIN_SILENCE_RUN_FRAMES = 4          // >= 80 ms clean pause
+        const val SILENCE_ISOLATE_FRAMES = 8          // >= 160 ms explicit pause isolates cross-silence coarticulation (keeps <=145 ms space bridge)
+
+        internal fun alignSinologicalAlveoloPalatal(sym: String): String = when (sym) {
+            "ȶ" -> "tʲ"
+            "ȶʰ" -> "tʲʰ"
+            "ȡ" -> "dʲ"
+            "ȵ" -> "ɲ"
+            else -> sym
+        }
+
+        /**
+         * Returns 50 Hz midpoints of internal silence pauses >= [minSilFrames] to isolate cross-silence
+         * coarticulation in `IPA2Tract-Lite` (1:1 parity with upstream `engine/chunked_synthesis.py`).
+         */
+        internal fun findIsolationSilenceSplits(
+            nFrames: Int,
+            xBase33: FloatArray,
+            spans: List<AnnotationSpanInput> = emptyList(),
+            stepHz: Int = 200,
+            minSilFrames: Int = SILENCE_ISOLATE_FRAMES,
+        ): List<Int> {
+            if (minSilFrames <= 0 || nFrames < minSilFrames + 4) return emptyList()
+            val silIntervals = ArrayList<Pair<Int, Int>>()
+            val scale = 50.0 / max(1, stepHz).toDouble()
+            for (sp in spans) {
+                if (sp.endFrame <= sp.startFrame) continue
+                val ph = sp.phase
+                val ipaLow = sp.ipa.trim().lowercase()
+                if (ph == "silence" || ipaLow in setOf("sil", "sp", "pau", "")) {
+                    val a = round(sp.startFrame * scale).toInt().coerceIn(0, nFrames)
+                    val b = round(sp.endFrame * scale).toInt().coerceIn(a, nFrames)
+                    if (b > a) silIntervals.add(a to b)
+                }
+            }
+            val silMask = BooleanArray(nFrames)
+            if (silIntervals.isNotEmpty()) {
+                for ((a, b) in silIntervals) {
+                    for (t in a until b) silMask[t] = true
+                }
+            } else {
+                for (t in 0 until nFrames) {
+                    val prPa = ((xBase33.getOrElse(t * 33 + 20) { -1f } + 1f) * 800f).coerceIn(0f, 1600f)
+                    silMask[t] = prPa <= SILENCE_PR_PA_THRESHOLD
+                }
+            }
+            val splits = ArrayList<Int>()
+            var idx = 0
+            while (idx < nFrames) {
+                if (silMask[idx]) {
+                    var end = idx + 1
+                    while (end < nFrames && silMask[end]) end++
+                    if (idx > 0 && end < nFrames && (end - idx) >= minSilFrames) {
+                        val mid = (idx + end) / 2
+                        if (mid in 1 until nFrames) splits.add(mid)
+                    }
+                    idx = end
+                } else {
+                    idx++
+                }
+            }
+            return splits
+        }
+
+        internal fun planIpa2TractChunks(
+            nFrames: Int,
+            xBase33: FloatArray,
+            spans: List<AnnotationSpanInput> = emptyList(),
+            stepHz: Int = 200,
+            maxFrames: Int = 240,
+            isolateSilenceFrames: Int = SILENCE_ISOLATE_FRAMES,
+        ): List<ControlChunkSpec> {
+            if (nFrames <= 0) return emptyList()
+            val effMax = max(1, maxFrames)
+            val isoSplits = findIsolationSilenceSplits(
+                nFrames = nFrames,
+                xBase33 = xBase33,
+                spans = spans,
+                stepHz = stepHz,
+                minSilFrames = isolateSilenceFrames,
+            )
+            if (isoSplits.isEmpty()) {
+                if (nFrames <= effMax) {
+                    return listOf(ControlChunkSpec(0, 0, nFrames, leftIsSilence = true, rightIsSilence = true, cutReason = "whole"))
+                }
+                val chunks = ArrayList<ControlChunkSpec>()
+                var pos = 0
+                var cIdx = 0
+                while (pos < nFrames) {
+                    val end = min(nFrames, pos + effMax)
+                    chunks.add(
+                        ControlChunkSpec(
+                            index = cIdx++,
+                            startFrame = pos,
+                            endFrame = end,
+                            leftIsSilence = (pos == 0),
+                            rightIsSilence = (end == nFrames),
+                            cutReason = if (end < nFrames) "chunk_limit" else "end",
+                        ),
+                    )
+                    pos = end
+                }
+                return chunks
+            }
+            val bounds = ArrayList<Int>(isoSplits.size + 2).apply {
+                add(0)
+                addAll(isoSplits)
+                add(nFrames)
+            }
+            val chunks = ArrayList<ControlChunkSpec>()
+            var cIdx = 0
+            for (bi in 0 until bounds.size - 1) {
+                val pStart = bounds[bi]
+                val pEnd = bounds[bi + 1]
+                val pLen = pEnd - pStart
+                if (pLen <= 0) continue
+                if (pLen <= effMax) {
+                    chunks.add(
+                        ControlChunkSpec(
+                            index = cIdx++,
+                            startFrame = pStart,
+                            endFrame = pEnd,
+                            leftIsSilence = (pStart > 0),
+                            rightIsSilence = (pEnd < nFrames),
+                            cutReason = if (pEnd < nFrames) "silence_isolate" else "end",
+                        ),
+                    )
+                } else {
+                    var subPos = pStart
+                    while (subPos < pEnd) {
+                        val subEnd = min(pEnd, subPos + effMax)
+                        val isFirstSub = (subPos == pStart)
+                        val isLastSub = (subEnd == pEnd)
+                        chunks.add(
+                            ControlChunkSpec(
+                                index = cIdx++,
+                                startFrame = subPos,
+                                endFrame = subEnd,
+                                leftIsSilence = if (isFirstSub) (pStart > 0) else false,
+                                rightIsSilence = if (isLastSub) (pEnd < nFrames) else false,
+                                cutReason = when {
+                                    isLastSub && pEnd < nFrames -> "silence_isolate"
+                                    isLastSub -> "end"
+                                    else -> "chunk_limit"
+                                },
+                            ),
+                        )
+                        subPos = subEnd
+                    }
+                }
+            }
+            return chunks
+        }
 
         internal data class DecoupledVisualOutputs(
             val visualTract19_50hz: Array<FloatArray>?,
@@ -4808,10 +5091,274 @@ class CoreSynthesisPipeline(
             return out
         }
 
+        /**
+         * True for post-vocalic/coda glottal stop `ʔ` without an audible release phase.
+         * Excludes syllable-initial hard-attack `ʔ` (preceded by start or silence), standalone `[ʔ]`,
+         * and released intervocalic `ʔ` (followed by a `ʔ` release/aspiration span, or `normal` before
+         * a non-silence phone). Matches upstream `engine/onnx_inference.py::is_unreleased_coda_glottal_stop`.
+         */
+        internal fun isUnreleasedCodaGlottalStop(
+            spans: List<AnnotationSpanInput>,
+            idxS: Int,
+        ): Boolean {
+            if (idxS <= 0 || idxS >= spans.size) return false
+            val sp = spans[idxS]
+            if (sp.phase == "silence" || sp.ipa == "sil") return false
+            if (sp.phase !in setOf("closure", "hold", "normal")) return false
+            val prev = spans[idxS - 1]
+            if (prev.phase == "silence" || prev.ipa == "sil") return false
+            val (base, _) = IpaPhonetics32.validateIpaDiacriticsBase(sp.ipa)
+            if (base != "ʔ") return false
+            if (IpaPhonetics32.nfd(sp.ipa).contains('\u031a')) return true
+            val nxtIdx = idxS + 1
+            if (sp.phase == "closure" || sp.phase == "hold") {
+                if (nxtIdx < spans.size) {
+                    val nxt = spans[nxtIdx]
+                    if (nxt.phase != "silence" && nxt.ipa != "sil" &&
+                        nxt.phase in setOf("release", "aspiration", "nasal_release", "lateral_release")
+                    ) {
+                        val (nxtBase, _) = IpaPhonetics32.validateIpaDiacriticsBase(nxt.ipa)
+                        if (nxtBase == "ʔ") return false
+                    }
+                }
+                return true
+            }
+            return nxtIdx >= spans.size || spans[nxtIdx].phase == "silence" || spans[nxtIdx].ipa == "sil"
+        }
+
+        internal fun computeCodaGlottalMask50hz(
+            spans: List<AnnotationSpanInput>,
+            frameT50: DoubleArray,
+            n50: Int,
+            unvClean50: BooleanArray? = null,
+        ): BooleanArray {
+            val mask = BooleanArray(n50)
+            if (n50 <= 0) return mask
+            for (idxS in spans.indices) {
+                if (!isUnreleasedCodaGlottalStop(spans, idxS)) continue
+                val sp = spans[idxS]
+                val sSec = sp.startSample.toDouble() / 48_000.0
+                val eSec = sp.endSample.toDouble() / 48_000.0
+                val hits = collectFramesInRange(frameT50, sSec, eSec)
+                if (hits.isNotEmpty()) {
+                    for (t in hits) mask[t] = true
+                } else {
+                    val nearest = round(0.5 * (sSec + eSec) * 50.0 - 0.5).toInt().coerceIn(0, n50 - 1)
+                    if (unvClean50 == null || unvClean50[nearest]) {
+                        mask[nearest] = true
+                    }
+                }
+            }
+            return mask
+        }
+
+        /**
+         * Smooth aerodynamic pause-edge tapering (matches upstream `engine/keyframe_lite.py:2220-2346`),
+         * including smooth ~70% trailing decay on pre-pausal `aspiration` spans so coda aspirated stops
+         * never suffer a brick-wall noise chop.
+         */
+        internal fun applyPauseEdgeTapering(
+            m33Final50: FloatArray,
+            pr200Out: FloatArray,
+            voicedFinal50: FloatArray,
+            zeroSil50: BooleanArray,
+            zeroPr200: BooleanArray,
+            spans: List<AnnotationSpanInput>,
+            sampleIdx50: IntArray,
+            locks200: FloatArray,
+            keepRef200: FloatArray?,
+            useRefInpaint: Boolean,
+        ) {
+            val size = pr200Out.size
+            val n50 = sampleIdx50.size
+            if (size <= 0 || n50 <= 0 || spans.isEmpty()) return
+            val stopPhases = setOf("closure", "release", "nasal_release", "lateral_release")
+
+            data class NonSilBound(val a: Int, val b: Int, val phase: String, val ipa: String, val voiced: Boolean)
+
+            val nonSilBounds = ArrayList<NonSilBound>()
+            for (sp in spans) {
+                val sa = sp.startFrame.coerceIn(0, size)
+                val sb = sp.endFrame.coerceIn(sa, size)
+                if (sp.phase == "silence" || sp.ipa == "sil" || sb <= sa) continue
+                val v = sp.voiced ?: IpaPhonetics32.isIpaVoiced(IpaPhonetics32.canonicalizeIpaLookup(sp.ipa))
+                nonSilBounds.add(NonSilBound(sa, sb, sp.phase, sp.ipa, v))
+            }
+            if (nonSilBounds.isEmpty()) return
+
+            fun findPrevSpan(silA: Int): NonSilBound? {
+                var best: NonSilBound? = null
+                for (item in nonSilBounds) {
+                    if (item.b <= silA) {
+                        best = item
+                    } else if (silA in (item.a + 1) until item.b) {
+                        return item
+                    }
+                }
+                return best
+            }
+
+            fun findNextSpan(silB: Int): NonSilBound? {
+                for (item in nonSilBounds) {
+                    if (item.a >= silB) return item
+                }
+                return null
+            }
+
+            fun hasRefInRange(lo: Int, hi: Int): Boolean {
+                if (!useRefInpaint || keepRef200 == null) return false
+                for (k in lo.coerceAtLeast(0) until hi.coerceAtMost(size)) {
+                    if (keepRef200[k] > 1e-3f) return true
+                }
+                return false
+            }
+
+            fun hasPrLockInRange(lo: Int, hi: Int): Boolean {
+                for (k in lo.coerceAtLeast(0) until hi.coerceAtMost(size)) {
+                    if (locks200[k * 27 + 18] > 0.5f) return true
+                }
+                return false
+            }
+
+            val silRuns = ArrayList<Pair<Int, Int>>()
+            var curIdx = 0
+            while (curIdx < size) {
+                if (zeroPr200[curIdx]) {
+                    var endIdx = curIdx + 1
+                    while (endIdx < size && zeroPr200[endIdx]) endIdx++
+                    silRuns.add(curIdx to endIdx)
+                    curIdx = endIdx
+                } else {
+                    curIdx++
+                }
+            }
+
+            for ((silA, silB) in silRuns) {
+                val isShortInternal = (silA > 0) && (silB < size) && ((silB - silA) <= 29)
+                if (silA > 0) {
+                    val prevSp = findPrevSpan(silA)
+                    if (prevSp != null &&
+                        prevSp.phase !in stopPhases &&
+                        !prevSp.ipa.contains('\u031a') &&
+                        !hasPrLockInRange(silA - 8, silA) &&
+                        !hasRefInRange(silA - 8, silA) &&
+                        prevSp.b > prevSp.a
+                    ) {
+                        val prePr200 = pr200Out[silA - 1]
+                        val preT50 = (0 until n50).lastOrNull { sampleIdx50[it] < silA }
+                        val prePr50 = if (preT50 != null) m33Final50[preT50 * 33 + 20] else prePr200
+                        if (prevSp.phase == "aspiration") {
+                            val aspLen = max(1, silA - prevSp.a)
+                            val fadeOut = min(aspLen, min(14, max(3, round(aspLen * 0.70).toInt())))
+                            if (fadeOut >= 2 && silA - fadeOut >= 0 && (prePr200 > 3f || prePr50 > 3f)) {
+                                val endFrac = 0.06
+                                val fStart = silA - fadeOut
+                                val curve = FloatArray(fadeOut) { k ->
+                                    val u = k.toDouble() / (fadeOut - 1).toDouble()
+                                    (1.0 - (1.0 - endFrac) * (0.5 * (1.0 - cos(PI * u)))).toFloat()
+                                }
+                                for (k in 0 until fadeOut) pr200Out[fStart + k] *= curve[k]
+                                for (t in 0 until n50) {
+                                    val s = sampleIdx50[t]
+                                    if (s in fStart until silA && !zeroSil50[t]) {
+                                        m33Final50[t * 33 + 20] *= curve[s - fStart]
+                                    }
+                                }
+                                if ((silB - silA) >= 6 && !hasPrLockInRange(silA, silA + 2)) {
+                                    val tailN = 2
+                                    val tailCurve = FloatArray(tailN) { k ->
+                                        val uTail = (k + 1).toDouble() / (tailN + 1).toDouble()
+                                        (endFrac * 0.5 * (1.0 + cos(PI * uTail))).toFloat()
+                                    }
+                                    for (k in 0 until tailN) {
+                                        pr200Out[silA + k] = prePr200 * tailCurve[k]
+                                        zeroPr200[silA + k] = false
+                                    }
+                                    for (t in 0 until n50) {
+                                        val s = sampleIdx50[t]
+                                        if (s in silA until (silA + tailN)) {
+                                            m33Final50[t * 33 + 20] = prePr50 * tailCurve[s - silA]
+                                            zeroSil50[t] = false
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            val fadeOut = min(8, max(2, (silA - prevSp.a) / 2))
+                            if (fadeOut >= 2 && silA - fadeOut >= 0 && (prePr200 > 5f || prePr50 > 5f)) {
+                                val endFrac = if (isShortInternal) 0.26 else 0.18
+                                val fStart = silA - fadeOut
+                                val curve = FloatArray(fadeOut) { k ->
+                                    val u = k.toDouble() / (fadeOut - 1).toDouble()
+                                    (1.0 - (1.0 - endFrac) * (0.5 * (1.0 - cos(PI * u)))).toFloat()
+                                }
+                                for (k in 0 until fadeOut) pr200Out[fStart + k] *= curve[k]
+                                for (t in 0 until n50) {
+                                    val s = sampleIdx50[t]
+                                    if (s in fStart until silA && !zeroSil50[t]) {
+                                        m33Final50[t * 33 + 20] *= curve[s - fStart]
+                                    }
+                                }
+                                if (isShortInternal && (silB - silA) >= 8 && !hasPrLockInRange(silA, silA + 4)) {
+                                    val tailN = 4
+                                    val tailCurve = FloatArray(tailN) { k ->
+                                        val uTail = (k + 1).toDouble() / (tailN + 1).toDouble()
+                                        (endFrac * 0.5 * (1.0 + cos(PI * uTail))).toFloat()
+                                    }
+                                    for (k in 0 until tailN) {
+                                        pr200Out[silA + k] = prePr200 * tailCurve[k]
+                                        zeroPr200[silA + k] = false
+                                    }
+                                    for (t in 0 until n50) {
+                                        val s = sampleIdx50[t]
+                                        if (s in silA until (silA + tailN)) {
+                                            m33Final50[t * 33 + 20] = prePr50 * tailCurve[s - silA]
+                                            zeroSil50[t] = false
+                                            if (prevSp.voiced) {
+                                                voicedFinal50[t] = 0.28f
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (silA > 0 && silB < size) {
+                    val nextSp = findNextSpan(silB)
+                    if (nextSp != null &&
+                        nextSp.phase !in stopPhases &&
+                        nextSp.voiced &&
+                        !hasPrLockInRange(silB, silB + 5) &&
+                        !hasRefInRange(silB, silB + 5) &&
+                        nextSp.b > nextSp.a
+                    ) {
+                        val fadeIn = min(5, max(2, (nextSp.b - silB) / 2))
+                        if (fadeIn >= 2 && silB + fadeIn <= size) {
+                            val curveIn = FloatArray(fadeIn) { k ->
+                                val u = k.toDouble() / (fadeIn - 1).toDouble()
+                                (0.28 + 0.72 * (0.5 * (1.0 - cos(PI * u)))).toFloat()
+                            }
+                            for (k in 0 until fadeIn) pr200Out[silB + k] *= curveIn[k]
+                            for (t in 0 until n50) {
+                                val s = sampleIdx50[t]
+                                if (s in silB until (silB + fadeIn) && !zeroSil50[t]) {
+                                    m33Final50[t * 33 + 20] *= curveIn[s - silB]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         internal fun applyUnreleasedZeroPressureAndRa200hz(
             pr200: FloatArray,
             ra200: FloatArray,
             spans: List<AnnotationSpanInput>,
+            xb200: FloatArray? = null,
+            xt200: FloatArray? = null,
+            ca200: FloatArray? = null,
         ): BooleanArray {
             val n = pr200.size
             val modified = BooleanArray(n)
@@ -4820,29 +5367,44 @@ class CoreSynthesisPipeline(
             val raBefore = ra200.copyOf()
             for (idxS in spans.indices) {
                 val sp = spans[idxS]
-                if (sp.phase !in setOf("closure", "hold", "normal")) continue
-                val canon = IpaPhonetics32.canonicalizeAffricateIpa(sp.ipa)
-                val nfd = IpaPhonetics32.nfd(canon)
-                if (!nfd.contains('\u031a')) continue
-                if ('\u031a' in IpaPhonetics32.computeIgnoredDiacritics(nfd)) continue
-                val base = IpaPhonetics32.stripIpaDiacritics(nfd)
-                if (base in setOf("m", "ɱ", "n", "ɳ", "ɲ", "ŋ", "ɴ")) continue
+                val isCodaGlottal = isUnreleasedCodaGlottalStop(spans, idxS)
+                if (!isCodaGlottal) {
+                    if (sp.phase !in setOf("closure", "hold", "normal")) continue
+                    val canon = IpaPhonetics32.canonicalizeAffricateIpa(sp.ipa)
+                    val nfd = IpaPhonetics32.nfd(canon)
+                    if (!nfd.contains('\u031a')) continue
+                    if ('\u031a' in IpaPhonetics32.computeIgnoredDiacritics(nfd)) continue
+                    val base = IpaPhonetics32.stripIpaDiacritics(nfd)
+                    if (base in setOf("m", "ɱ", "n", "ɳ", "ɲ", "ŋ", "ɴ")) continue
+                }
                 val i0 = sp.startFrame.coerceIn(0, n)
                 val i1 = max(i0 + 1, sp.endFrame).coerceIn(i0, n)
-                val segLen = i1 - i0
-                val nDecay = max(4, round(segLen * 0.55).toInt())
-                val d0 = max(i0, i1 - nDecay)
-                val dSpan = i1 - d0
-                for (k in d0 until i1) {
-                    val u = if (dSpan > 1) (k - d0).toDouble() / (dSpan - 1).toDouble() else 1.0
-                    pr200[k] *= (0.5 * (1.0 + cos(PI * u))).toFloat()
-                }
-                val nRaDecay = max(3, round(segLen * 0.40).toInt())
-                val ra0 = max(i0, i1 - nRaDecay)
-                val raSpan = i1 - ra0
-                for (k in ra0 until i1) {
-                    val uRa = if (raSpan > 1) (k - ra0).toDouble() / (raSpan - 1).toDouble() else 1.0
-                    ra200[k] *= (0.5 * (1.0 + cos(PI * uRa))).toFloat()
+                if (isCodaGlottal) {
+                    // Glottal stop coda has no oral seal: airflow stops at the glottis on entry (`i0`)
+                    // with vocal folds staying adducted rather than abducting wide like oral voiceless stops.
+                    for (k in i0 until i1) {
+                        pr200[k] = 0f
+                        ra200[k] = min(ra200[k], -0.04f)
+                        if (xb200 != null && k < xb200.size) xb200[k] = min(xb200[k], 0.045f)
+                        if (xt200 != null && k < xt200.size) xt200[k] = min(xt200[k], 0.045f)
+                        if (ca200 != null && k < ca200.size) ca200[k] = min(ca200[k], 0.015f)
+                    }
+                } else {
+                    val segLen = i1 - i0
+                    val nDecay = max(4, round(segLen * 0.55).toInt())
+                    val d0 = max(i0, i1 - nDecay)
+                    val dSpan = i1 - d0
+                    for (k in d0 until i1) {
+                        val u = if (dSpan > 1) (k - d0).toDouble() / (dSpan - 1).toDouble() else 1.0
+                        pr200[k] *= (0.5 * (1.0 + cos(PI * u))).toFloat()
+                    }
+                    val nRaDecay = max(3, round(segLen * 0.40).toInt())
+                    val ra0 = max(i0, i1 - nRaDecay)
+                    val raSpan = i1 - ra0
+                    for (k in ra0 until i1) {
+                        val uRa = if (raSpan > 1) (k - ra0).toDouble() / (raSpan - 1).toDouble() else 1.0
+                        ra200[k] *= (0.5 * (1.0 + cos(PI * uRa))).toFloat()
+                    }
                 }
                 val nxt = spans.getOrNull(idxS + 1)
                 val nxtIsSil = nxt == null || nxt.phase == "silence" || nxt.ipa == "sil"
@@ -4967,6 +5529,12 @@ internal object ProsodyLogicHelpers {
         val hasLong = ipa.indexOf('\u02d0') >= 0 || ipa.indexOf('\u02d1') >= 0
         val trillBaseMs = (if (hasLong) 185.0 else 140.0) / max(0.4, speedScale)
         return min(750.0, max(rawDurMs, trillBaseMs + max(0.0, rawDurMs - 45.0) * 0.4))
+    }
+
+    fun adjustStrongAspirationDurationMs(ipa: String, durMs: Double, speedScale: Double): Double {
+        if (!ipa.contains("ʰʰ") && !ipa.contains("ʱʱ")) return durMs
+        val asp2AddMs = 55.0 / max(0.4, speedScale)
+        return min(750.0, max(durMs * 1.42, durMs + asp2AddMs))
     }
 
     fun mapLangHintToId(rawHint: String): Int = when (rawHint.trim().lowercase()) {

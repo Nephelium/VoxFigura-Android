@@ -860,8 +860,8 @@ class McpDictBridgeTest {
         val oc = McpDictNormalizer.normalizeHistoricalOcCell("*hljwiq / *pˤraːk", "old_chinese")
         assertEquals(listOf("l̥jwiʔ", "pˤraːk"), oc.map { it.ipa })
 
-        // Wave A4.8 + v1.1.3 CLEANER_VERSION=3 regressions: version bump, complementary dialect rules, romanization rejection, toneless & cache version
-        assertEquals(3, MCPDICT_CLEANER_VERSION)
+        // Wave A4.8 + v1.1.9 CLEANER_VERSION=4 regressions: version bump, complementary dialect rules, romanization rejection, toneless & cache version
+        assertEquals(4, MCPDICT_CLEANER_VERSION)
 
         val jyutpingSamples = List(15) { idx -> if (idx % 2 == 0) "gwong2" else "tshing1, aa3" }
         val jyutItem = McpDictDialectRecord(
@@ -990,6 +990,117 @@ class McpDictBridgeTest {
         assertEquals("nu", unmapped.displayIpa)
         assertEquals("4", unmapped.toneClass)
         assertTrue(unmapped.note.contains("未定义调类:4"))
+
+        // 5. Combining breve short vowels (e.g. Karlgren `pwăt` -> NFC `pwăt`) pass validation while Vietnamese stays rejected
+        val gyKgBa = (List(4) { "p" } + listOf("pwa\u0306t") + List(13) { "p" } + listOf("幫開二山入", "山", "開二山幫", "黠", "黠", "博拔")).joinToString("/")
+        val kgRes = McpDictNormalizer.normalizeGyPackedCell(gyKgBa, 4)
+        assertEquals(1, kgRes.size)
+        assertEquals("pwăt̚˧", kgRes[0].ipa)
+        assertTrue(McpDictNormalizer.normalizeMcpDictCell("đường1", mapOf("1" to ("35" to "平"))).isEmpty())
+        assertTrue(McpDictNormalizer.normalizeMcpDictCell("mạ1", mapOf("1" to ("35" to "平"))).isEmpty())
+    }
+
+    @Test
+    fun `v1_1_9 reading layer tags extraction and export parity`() = runBlocking {
+        assertEquals(4, MCPDICT_CLEANER_VERSION)
+        assertEquals(listOf("wen") to "", McpDictNormalizer.extractReadingTagsFromNote("文讀"))
+        assertEquals(listOf("wen", "old") to "", McpDictNormalizer.extractReadingTagsFromNote("老派文讀"))
+        assertEquals(listOf("bai", "new") to "", McpDictNormalizer.extractReadingTagsFromNote("新派白读"))
+        assertEquals(listOf("old") to "指樹木", McpDictNormalizer.extractReadingTagsFromNote("老派，指樹木"))
+        for (gloss in listOf("白菜", "白頭", "老人", "新年", "文章", "讀書", "人口", "青菜", "訓話", "新書")) {
+            val (tags, rem) = McpDictNormalizer.extractReadingTagsFromNote(gloss)
+            assertEquals("Gloss '$gloss' should not produce layer tags", emptyList<String>(), tags)
+            assertEquals(gloss, rem)
+        }
+
+        val tones = mapOf("1" to ("42" to "陰平"), "7" to ("5" to "陰入"))
+        val parsed = McpDictNormalizer.normalizeMcpDictCell("sak7-(老派), sɿk7=(新派), pa1=+(古義)", tones)
+        val byIpa = parsed.associateBy { it.ipa }
+        assertEquals(listOf("bai", "old"), byIpa["sak̚˥"]!!.tags)
+        assertEquals(listOf("wen", "new"), byIpa["sɿk̚˥"]!!.tags)
+        assertEquals(listOf("wen", "alt"), byIpa["pa˦˨"]!!.tags)
+        assertEquals("古義", byIpa["pa˦˨"]!!.gloss)
+
+        val factory = InMemoryMcpSqliteFactory()
+        val subDir = File(tempDir, "mcpdict_v4_tags").apply { mkdirs() }
+        val dbFile = File(subDir, "mcpdict_tags.db")
+        factory.writeFakeDbFile(
+            dbFile,
+            FakeSqlitePayload(
+                infoCols = listOf("語言", "簡稱", "地點", "地圖集二分區", "音典分區", "聲調", "字表來源", "參考文獻", "字數"),
+                infoRows = listOf(
+                    listOf(
+                        "南昌話",
+                        "nc",
+                        "江西省 南昌市",
+                        "贛語",
+                        "大江－贛語",
+                        """{"1":["42","陰平"],"7":["5","陰入"]}""",
+                        "測試",
+                        "",
+                        "5000",
+                    ),
+                    listOf(
+                        "廣州話",
+                        "gz_tag",
+                        "廣東省 廣州市",
+                        "粵語",
+                        "粵語－廣州",
+                        """{"1":["55","陰平"]}""",
+                        "測試",
+                        "",
+                        "5000",
+                    ),
+                ),
+                mcpCols = listOf("漢字", "nc"),
+                mcpRows = listOf(
+                    listOf("石", "sak7-(老派), sɿk7="),
+                    listOf("人", "ȵin1"),
+                ),
+                langsCols = listOf("字組", "語言", "讀音", "註釋"),
+                langsRows = listOf(
+                    listOf("花", "gz_tag", "fa1", "老派"),
+                    listOf("花", "gz_tag", "fa1", "文讀，指花卉"),
+                ),
+                langsSql = "CREATE VIRTUAL TABLE langs USING fts5(字組, 語言, 讀音, 註釋, tokenize = 'unicode61')",
+            ),
+        )
+
+        val bridge = McpDictBridge(cacheRootDir = File(subDir, "cache"), dbFactory = factory)
+        try {
+            val (mCode, _) = bridge.mount(dbFile.absolutePath)
+            assertEquals(200, mCode)
+
+            val lu = bridge.lookupChar("石", langKeys = listOf("nc"))
+            val luReadings = lu["items"]!!.jsonArray[0].jsonObject["readings"]!!.jsonArray
+            val luTags0 = luReadings[0].jsonObject["tags"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf("bai", "old"), luTags0)
+
+            val exported = bridge.exportDialect("nc")
+            assertEquals(4, exported["cleanerVersion"]!!.jsonPrimitive.int)
+            val byWord = exported["entries"]!!.jsonArray.associate {
+                it.jsonObject["word"]!!.jsonPrimitive.content to it.jsonObject
+            }
+            assertFalse("Unlayered entry '人' should omit readings array", "readings" in byWord["人"]!!)
+            val shiReadings = byWord["石"]!!["readings"]!!.jsonArray
+            assertEquals(2, shiReadings.size)
+            assertEquals("sak̚˥", shiReadings[0].jsonObject["ipa"]!!.jsonPrimitive.content)
+            assertEquals(listOf("bai", "old"), shiReadings[0].jsonObject["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("sɿk̚˥", shiReadings[1].jsonObject["ipa"]!!.jsonPrimitive.content)
+            assertEquals(listOf("wen"), shiReadings[1].jsonObject["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+
+            val exportedGz = bridge.exportDialect("gz_tag")
+            val gzByWord = exportedGz["entries"]!!.jsonArray.associate {
+                it.jsonObject["word"]!!.jsonPrimitive.content to it.jsonObject
+            }
+            val huaReadings = gzByWord["花"]!!["readings"]!!.jsonArray
+            assertEquals(1, huaReadings.size)
+            assertEquals(listOf("old", "wen"), huaReadings[0].jsonObject["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("指花卉", huaReadings[0].jsonObject["note"]!!.jsonPrimitive.content)
+        } finally {
+            bridge.unmount(deleteCache = true)
+            bridge.close()
+        }
     }
 
     @Test
