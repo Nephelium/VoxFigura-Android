@@ -58,6 +58,8 @@ data class AnnotationTrajectoryRequest(
     val hasSegmentEdits: Boolean = false,
     val timbreAnchor: TimbreAnchorSpec? = null,
     val synthMode: String = "physical",
+    val isSinging: Boolean = false,
+    val pitchAuthored: Boolean = false,
 )
 
 data class ControlChunkSpec(

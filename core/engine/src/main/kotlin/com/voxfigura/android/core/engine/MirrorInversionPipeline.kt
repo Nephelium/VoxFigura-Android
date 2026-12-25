@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -256,32 +257,76 @@ class MirrorInversionPipeline(
     ): FloatArray {
         val out = FloatArray(frames * M33Contract.M33_WIDTH)
         sessionManager.withSession(modelFile, intraOpThreads = 2) { env, sess ->
-            var pos = 0
-            while (pos < frames) {
-                val c0 = max(0, pos - TRACT_OVERLAP)
-                val c1 = min(frames, pos + TRACT_CHUNK_FRAMES)
-                val cLen = c1 - c0
-                val acSlice = acoustic165.copyOfRange(c0 * 165, c1 * 165)
-                val pSlice = pitch4.copyOfRange(c0 * 4, c1 * 4)
+            if (frames <= TRACT_CHUNK_FRAMES) {
+                val acSlice = acoustic165.copyOfRange(0, frames * ACOUSTIC_WIDTH)
+                val pSlice = pitch4.copyOfRange(0, frames * 4)
                 var acT: OnnxTensor? = null
                 var pT: OnnxTensor? = null
                 try {
-                    acT = OnnxTensor.createTensor(env, FloatBuffer.wrap(acSlice), longArrayOf(1L, cLen.toLong(), 165L))
-                    pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pSlice), longArrayOf(1L, cLen.toLong(), 4L))
+                    acT = OnnxTensor.createTensor(env, FloatBuffer.wrap(acSlice), longArrayOf(1L, frames.toLong(), ACOUSTIC_WIDTH.toLong()))
+                    pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pSlice), longArrayOf(1L, frames.toLong(), 4L))
                     sess.run(mapOf("acoustic_165" to acT, "pitch_4" to pT)).use { res ->
                         val t = res.get("m33_norm").orElse(null) as? OnnxTensor
                             ?: error("Vox2Tract-Lite 缺少输出 m33_norm")
-                        val buf = t.floatBuffer
-                        val sOff = pos - c0
-                        val keepLen = c1 - pos
-                        buf.position(sOff * M33Contract.M33_WIDTH)
-                        buf.get(out, pos * M33Contract.M33_WIDTH, keepLen * M33Contract.M33_WIDTH)
+                        t.floatBuffer.get(out, 0, frames * M33Contract.M33_WIDTH)
                     }
                 } finally {
                     runCatching { pT?.close() }
                     runCatching { acT?.close() }
                 }
-                pos = c1
+                return@withSession
+            }
+            val wSum = FloatArray(frames)
+            val spans = buildSymmetricChunkSpans(frames, TRACT_CHUNK_FRAMES, TRACT_MIN_TAIL_FRAMES)
+            val fade = min(TRACT_FADE_FRAMES, max(4, TRACT_CHUNK_FRAMES / 4))
+            val halfFade = fade / 2
+            val width = M33Contract.M33_WIDTH
+            for (sIdx in spans.indices) {
+                val (sStart, sEnd) = spans[sIdx]
+                val isFirst = sIdx == 0
+                val isLast = sIdx == spans.lastIndex
+                val k0 = if (isFirst) 0 else max(0, sStart - halfFade)
+                val k1 = if (isLast) frames else min(frames, sEnd + halfFade)
+                val c0 = max(0, k0 - TRACT_CTX_FRAMES)
+                val c1 = min(frames, k1 + TRACT_CTX_FRAMES)
+                val cLen = c1 - c0
+                val acSlice = acoustic165.copyOfRange(c0 * ACOUSTIC_WIDTH, c1 * ACOUSTIC_WIDTH)
+                val pSlice = pitch4.copyOfRange(c0 * 4, c1 * 4)
+                var acT: OnnxTensor? = null
+                var pT: OnnxTensor? = null
+                try {
+                    acT = OnnxTensor.createTensor(env, FloatBuffer.wrap(acSlice), longArrayOf(1L, cLen.toLong(), ACOUSTIC_WIDTH.toLong()))
+                    pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pSlice), longArrayOf(1L, cLen.toLong(), 4L))
+                    sess.run(mapOf("acoustic_165" to acT, "pitch_4" to pT)).use { res ->
+                        val t = res.get("m33_norm").orElse(null) as? OnnxTensor
+                            ?: error("Vox2Tract-Lite 缺少输出 m33_norm")
+                        val buf = t.floatBuffer
+                        val subOff = k0 - c0
+                        val subLen = k1 - k0
+                        val sub = FloatArray(subLen * width)
+                        buf.position(subOff * width)
+                        buf.get(sub, 0, subLen * width)
+                        val weights = chunkBlendWeights(k0, k1, fade, isFirst, isLast)
+                        for (i in 0 until subLen) {
+                            val w = weights[i]
+                            val dstFrame = k0 + i
+                            wSum[dstFrame] += w
+                            val srcBase = i * width
+                            val dstBase = dstFrame * width
+                            for (c in 0 until width) {
+                                out[dstBase + c] += sub[srcBase + c] * w
+                            }
+                        }
+                    }
+                } finally {
+                    runCatching { pT?.close() }
+                    runCatching { acT?.close() }
+                }
+            }
+            for (t in 0 until frames) {
+                val invW = 1f / max(wSum[t], 1e-6f)
+                val dstBase = t * width
+                for (c in 0 until width) out[dstBase + c] *= invW
             }
         }
         return out
@@ -300,18 +345,59 @@ class MirrorInversionPipeline(
         val langArr = longArrayOf(langId)
 
         sessionManager.withSession(modelFile, intraOpThreads = 2) { env, sess ->
-            var pos = 0
-            while (pos < frames) {
-                val c0 = max(0, pos - ALIGN_OVERLAP)
-                val c1 = min(frames, pos + ALIGN_CHUNK_FRAMES)
+            if (frames <= ALIGN_CHUNK_FRAMES) {
+                val acSlice = acoustic165.copyOfRange(0, frames * ACOUSTIC_WIDTH)
+                val pSlice = pitch4.copyOfRange(0, frames * 4)
+                var acT: OnnxTensor? = null
+                var pT: OnnxTensor? = null
+                var lT: OnnxTensor? = null
+                try {
+                    acT = OnnxTensor.createTensor(env, FloatBuffer.wrap(acSlice), longArrayOf(1L, frames.toLong(), ACOUSTIC_WIDTH.toLong()))
+                    pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pSlice), longArrayOf(1L, frames.toLong(), 4L))
+                    lT = OnnxTensor.createTensor(env, LongBuffer.wrap(langArr), longArrayOf(1L))
+                    sess.run(mapOf("acoustic_165" to acT, "pitch_4" to pT, "lang_id" to lT)).use { res ->
+                        val pf = res.get("phone_frame_logits").orElse(null) as? OnnxTensor
+                            ?: error("Vox2Align-Lite 缺少输出 phone_frame_logits")
+                        val sp = res.get("speech_logit").orElse(null) as? OnnxTensor
+                            ?: error("Vox2Align-Lite 缺少输出 speech_logit")
+                        pf.floatBuffer.get(frameLogits, 0, frames * vocabSize)
+                        sp.floatBuffer.get(speechLogits, 0, frames)
+                    }
+                } finally {
+                    runCatching { lT?.close() }
+                    runCatching { pT?.close() }
+                    runCatching { acT?.close() }
+                }
+                return@withSession
+            }
+
+            val wSum = FloatArray(frames)
+            val spans = buildSymmetricChunkSpans(
+                frames = frames,
+                chunkFrames = ALIGN_CHUNK_FRAMES,
+                minTailFrames = ALIGN_MIN_TAIL_FRAMES,
+                acoustic165 = acoustic165,
+                searchBack = min(ALIGN_SIL_SEARCH_BACK, ALIGN_CHUNK_FRAMES / 4),
+                searchFwd = min(ALIGN_SIL_SEARCH_FWD, ALIGN_CHUNK_FRAMES / 4),
+            )
+            val fade = min(ALIGN_FADE_FRAMES, max(4, ALIGN_CHUNK_FRAMES / 4))
+            val halfFade = fade / 2
+            for (sIdx in spans.indices) {
+                val (sStart, sEnd) = spans[sIdx]
+                val isFirst = sIdx == 0
+                val isLast = sIdx == spans.lastIndex
+                val k0 = if (isFirst) 0 else max(0, sStart - halfFade)
+                val k1 = if (isLast) frames else min(frames, sEnd + halfFade)
+                val c0 = max(0, k0 - ALIGN_CTX_FRAMES)
+                val c1 = min(frames, k1 + ALIGN_CTX_FRAMES)
                 val cLen = c1 - c0
-                val acSlice = acoustic165.copyOfRange(c0 * 165, c1 * 165)
+                val acSlice = acoustic165.copyOfRange(c0 * ACOUSTIC_WIDTH, c1 * ACOUSTIC_WIDTH)
                 val pSlice = pitch4.copyOfRange(c0 * 4, c1 * 4)
                 var acT: OnnxTensor? = null
                 var pT: OnnxTensor? = null
                 var lT: OnnxTensor? = null
                 try {
-                    acT = OnnxTensor.createTensor(env, FloatBuffer.wrap(acSlice), longArrayOf(1L, cLen.toLong(), 165L))
+                    acT = OnnxTensor.createTensor(env, FloatBuffer.wrap(acSlice), longArrayOf(1L, cLen.toLong(), ACOUSTIC_WIDTH.toLong()))
                     pT = OnnxTensor.createTensor(env, FloatBuffer.wrap(pSlice), longArrayOf(1L, cLen.toLong(), 4L))
                     lT = OnnxTensor.createTensor(env, LongBuffer.wrap(langArr), longArrayOf(1L))
                     sess.run(mapOf("acoustic_165" to acT, "pitch_4" to pT, "lang_id" to lT)).use { res ->
@@ -319,21 +405,40 @@ class MirrorInversionPipeline(
                             ?: error("Vox2Align-Lite 缺少输出 phone_frame_logits")
                         val sp = res.get("speech_logit").orElse(null) as? OnnxTensor
                             ?: error("Vox2Align-Lite 缺少输出 speech_logit")
-                        val sOff = pos - c0
-                        val keepLen = c1 - pos
+                        val subOff = k0 - c0
+                        val subLen = k1 - k0
+                        val pfSub = FloatArray(subLen * vocabSize)
                         val pfBuf = pf.floatBuffer
-                        pfBuf.position(sOff * vocabSize)
-                        pfBuf.get(frameLogits, pos * vocabSize, keepLen * vocabSize)
+                        pfBuf.position(subOff * vocabSize)
+                        pfBuf.get(pfSub, 0, subLen * vocabSize)
+                        val spSub = FloatArray(subLen)
                         val spBuf = sp.floatBuffer
-                        spBuf.position(sOff)
-                        spBuf.get(speechLogits, pos, keepLen)
+                        spBuf.position(subOff)
+                        spBuf.get(spSub, 0, subLen)
+                        val weights = chunkBlendWeights(k0, k1, fade, isFirst, isLast)
+                        for (i in 0 until subLen) {
+                            val w = weights[i]
+                            val dstFrame = k0 + i
+                            wSum[dstFrame] += w
+                            speechLogits[dstFrame] += spSub[i] * w
+                            val srcBase = i * vocabSize
+                            val dstBase = dstFrame * vocabSize
+                            for (k in 0 until vocabSize) {
+                                frameLogits[dstBase + k] += pfSub[srcBase + k] * w
+                            }
+                        }
                     }
                 } finally {
                     runCatching { lT?.close() }
                     runCatching { pT?.close() }
                     runCatching { acT?.close() }
                 }
-                pos = c1
+            }
+            for (t in 0 until frames) {
+                val invW = 1f / max(wSum[t], 1e-6f)
+                speechLogits[t] *= invW
+                val dstBase = t * vocabSize
+                for (k in 0 until vocabSize) frameLogits[dstBase + k] *= invW
             }
         }
         return frameLogits to speechLogits
@@ -597,9 +702,89 @@ class MirrorInversionPipeline(
         private const val MODEL_VOX2TRACT = "Vox2Tract-Lite.onnx"
         private const val MODEL_VOX2ALIGN = "Vox2Align-Lite.onnx"
         private const val TRACT_CHUNK_FRAMES = 200
-        private const val TRACT_OVERLAP = 20
+        private const val TRACT_CTX_FRAMES = 24
+        private const val TRACT_FADE_FRAMES = 16
+        private const val TRACT_MIN_TAIL_FRAMES = 64
         private const val ALIGN_CHUNK_FRAMES = 480
-        private const val ALIGN_OVERLAP = 25
+        private const val ALIGN_CTX_FRAMES = 32
+        private const val ALIGN_FADE_FRAMES = 20
+        private const val ALIGN_MIN_TAIL_FRAMES = 96
+        private const val ALIGN_SIL_SEARCH_BACK = 60
+        private const val ALIGN_SIL_SEARCH_FWD = 40
+        private const val ACOUSTIC_WIDTH = 165
+        private const val ACOUSTIC_ENERGY_COL = 160
+
+        internal fun buildSymmetricChunkSpans(
+            frames: Int,
+            chunkFrames: Int,
+            minTailFrames: Int,
+            acoustic165: FloatArray? = null,
+            searchBack: Int = 0,
+            searchFwd: Int = 0,
+        ): List<Pair<Int, Int>> {
+            if (frames <= 0) return emptyList()
+            if (frames <= chunkFrames + minTailFrames) return listOf(0 to frames)
+            val spans = ArrayList<Pair<Int, Int>>()
+            var pos = 0
+            while (pos < frames) {
+                if (frames - pos <= chunkFrames + minTailFrames) {
+                    spans.add(pos to frames)
+                    break
+                }
+                var split = pos + chunkFrames
+                if (acoustic165 != null && (searchBack > 0 || searchFwd > 0)) {
+                    val lo = max(pos + minTailFrames, split - searchBack)
+                    val hi = min(frames - minTailFrames, split + searchFwd)
+                    if (lo <= hi) {
+                        var bestIdx = split
+                        var bestEnergy = Double.POSITIVE_INFINITY
+                        for (t in lo..hi) {
+                            val s0 = max(0, t - 2)
+                            val s1 = min(frames - 1, t + 2)
+                            var sum = 0.0
+                            var cnt = 0
+                            for (k in s0..s1) {
+                                sum += acoustic165[k * ACOUSTIC_WIDTH + ACOUSTIC_ENERGY_COL].toDouble()
+                                cnt++
+                            }
+                            val avg = sum / max(1, cnt)
+                            if (avg < bestEnergy) {
+                                bestEnergy = avg
+                                bestIdx = t
+                            }
+                        }
+                        split = bestIdx
+                    }
+                }
+                spans.add(pos to split)
+                pos = split
+            }
+            return spans
+        }
+
+        internal fun chunkBlendWeights(
+            k0: Int,
+            k1: Int,
+            fade: Int,
+            isFirst: Boolean,
+            isLast: Boolean,
+        ): FloatArray {
+            val length = (k1 - k0).coerceAtLeast(0)
+            val w = FloatArray(length) { 1f }
+            if (!isFirst && fade > 0) {
+                val nL = min(fade, length)
+                for (i in 0 until nL) {
+                    w[i] *= (0.5 * (1.0 - cos(Math.PI * (i + 0.5) / fade.toDouble()))).toFloat()
+                }
+            }
+            if (!isLast && fade > 0) {
+                val nR = min(fade, length)
+                for (i in 0 until nR) {
+                    w[length - nR + i] *= (0.5 * (1.0 + cos(Math.PI * (i + 0.5) / fade.toDouble()))).toFloat()
+                }
+            }
+            return w
+        }
 
         private val ALIGN_LANG_ID: Map<String, Long> = mapOf(
             "auto" to 0L, "auto_ipa" to 0L, "ipa" to 0L,

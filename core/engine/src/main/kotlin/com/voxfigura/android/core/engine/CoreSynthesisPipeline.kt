@@ -62,8 +62,8 @@ object HighF0ModalGuard {
     const val START_HZ = 330f
     const val FULL_HZ = 390f
     const val CAP_HZ = 200.0
-    const val TRACT_START_HZ = 390f
-    const val TRACT_FULL_HZ = 560f
+    const val TRACT_START_HZ = 330f
+    const val TRACT_FULL_HZ = 420f
     const val TRACT_BRIDGE_MAX_FRAMES = 12
 
     fun weight(f0Hz: Float): Float {
@@ -124,10 +124,20 @@ object HighF0ModalGuard {
                 val alpha = (t - lIdx).toDouble() / (rIdx - lIdx).toDouble()
                 f0Tract[t] = ((1.0 - alpha) * f0VoicedVal[lIdx].toDouble() + alpha * f0VoicedVal[rIdx].toDouble()).toFloat()
             } else if (hasL && dl <= maxBridgeFrames) {
-                val decay = 0.5 * (1.0 + cos(Math.PI * dl.toDouble() / maxBridgeFrames.toDouble()))
+                val plateau = min(8, maxBridgeFrames)
+                val decay = if (dl <= plateau) {
+                    1.0
+                } else {
+                    0.5 * (1.0 + cos(Math.PI * (dl - plateau).toDouble() / max(1, maxBridgeFrames - plateau).toDouble()))
+                }
                 f0Tract[t] = (f0VoicedVal[lIdx].toDouble() * decay).toFloat()
             } else if (hasR && dr <= maxBridgeFrames) {
-                val decay = 0.5 * (1.0 + cos(Math.PI * dr.toDouble() / maxBridgeFrames.toDouble()))
+                val plateau = min(8, maxBridgeFrames)
+                val decay = if (dr <= plateau) {
+                    1.0
+                } else {
+                    0.5 * (1.0 + cos(Math.PI * (dr - plateau).toDouble() / max(1, maxBridgeFrames - plateau).toDouble()))
+                }
                 f0Tract[t] = (f0VoicedVal[rIdx].toDouble() * decay).toFloat()
             }
         }
@@ -779,6 +789,7 @@ class CoreSynthesisPipeline(
         val useCustomPose = req.poseSource in setOf("custom", "stored")
         val hasPoseTargets = req.spans.any { it.poseTarget19 != null }
         val customSpan200 = BooleanArray(size)
+        val refCovered200 = BooleanArray(size)
         val visualAllowSpans = BooleanArray(req.spans.size)
 
         for ((spanIdx, span) in req.spans.withIndex()) {
@@ -787,6 +798,9 @@ class CoreSynthesisPipeline(
             val role = span.phase
             val silent = role == "silence" || span.ipa == "sil"
             val isRefAnchorSpan = useRefInpaint && span.referenceAnchor
+            if (span.referenceAnchor && a < b) {
+                for (k in a until b) refCovered200[k] = true
+            }
             val spanUsesCustom = useCustomPose && (span.poseTarget19 != null || !hasPoseTargets)
             if (spanUsesCustom && a < b) {
                 for (k in a until b) customSpan200[k] = true
@@ -883,10 +897,22 @@ class CoreSynthesisPipeline(
         val creakDiac50 = BooleanArray(n50)
         val unvDynPrCap50 = BooleanArray(n50)
         val fvPostAspG50 = FloatArray(n50)
+        val phase3LhBase50 = FloatArray(n50)
+        val phase3LhDelta50 = FloatArray(n50)
+        val phase3VowelJobs = ArrayList<Phase3VowelJob>()
+        val phase3ConsAtrRtrJobs = ArrayList<Phase3ConsAtrRtrJob>()
+        val voicedAspJobs = ArrayList<VoicedAspJob>()
+        val alveolopalatalJobs = ArrayList<AlveoloPalatalJob>()
+        val singingUnvUnaspRel50 = BooleanArray(n50)
+        val singingUnvQuietObstr50 = BooleanArray(n50)
+        val isSingingReq = req.isSinging
+        val voicedAspF0St50 = FloatArray(n50)
+        val isExactCanonical = poseBank.canonicalChecker()
         val deferredPins = ArrayList<DeferredPin>()
         val deferredSrcPins = ArrayList<DeferredSrcPin>()
         val onsetNasalPins = ArrayList<OnsetNasalPin>()
         val groupBounds = HashMap<Int, Pair<Int, Int>>()
+        val groupMetaList = ArrayList<Phase3GroupMeta>(spanGroups.size)
         val phoneSpans = ArrayList<PhoneSpan>(spanGroups.size)
 
         for ((gIdx, group) in spanGroups.withIndex()) {
@@ -906,8 +932,65 @@ class CoreSynthesisPipeline(
             pos4[gS0 * 4 + 2] = 1f
             pos4[(gS1 - 1) * 4 + 3] = 1f
 
+            var p3GroupInfo: Phase3VowelJob? = null
+            var p3ConsGroupInfo: Phase3ConsAtrRtrJob? = null
+            val p3ConsClSpans = ArrayList<Pair<Int, Int>>()
+            val p3ConsRelSpans = ArrayList<Pair<Int, Int>>()
+            var vaGroupInfo: IpaPhonetics32.VoicedAspirationInfo? = null
+            val vaClSpans = ArrayList<Pair<Int, Int>>()
+            val vaRelSpans = ArrayList<Pair<Int, Int>>()
+            val vaAspSpans = ArrayList<Pair<Int, Int>>()
+            var apKind: String? = null
+            val apRelSpans = ArrayList<Pair<Int, Int>>()
+            val apAspSpans = ArrayList<Pair<Int, Int>>()
+            val p2RaOovEntries = ArrayList<P2RaOovEntry>()
+
             val feat32 = if (!repSilent) {
-                IpaPhonetics32.ipaToPhonFeatures32(alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(rep.ipa)))
+                val repLk = IpaPhonetics32.canonicalizeIpaLookup(rep.ipa)
+                vaGroupInfo = IpaPhonetics32.classifyVoicedAspiration(repLk)
+                val repCanonAp = IpaPhonetics32.canonicalizeAffricateIpa(repLk)
+                if (req.poseSource?.trim()?.lowercase() != "custom" && repCanonAp in setOf("tɕ", "tɕʰ", "ɕ")) {
+                    apKind = repCanonAp
+                }
+                var pf32Sym = alignSinologicalAlveoloPalatal(repLk)
+                if (M33Phase3DiacriticRules.ENABLE_M33_VOWEL_DIACRITIC_DELTA &&
+                    req.poseSource?.trim()?.lowercase() != "custom"
+                ) {
+                    var lkBlocked = false
+                    for (t in gS0 until gS1) {
+                        val s = sample[t]
+                        val lOff = s * 27
+                        if (customSpan200[s] ||
+                            protectedWeights200[s] > 1e-3f ||
+                            refCovered200[s] ||
+                            (useRefInpaint && keepRef200[s] >= 0.99f) ||
+                            manRoot200[s] ||
+                            abs(lh200[s]) > 1e-3f ||
+                            (0 until 17).any { locks200[lOff + it] > 1e-3f }
+                        ) {
+                            lkBlocked = true
+                            break
+                        }
+                    }
+                    if (!lkBlocked) {
+                        val repIsClosure = rep.phase in setOf("closure", "nasal_release", "lateral_release")
+                        if (group.size == 1 && !repIsClosure) {
+                            val candP3 = M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob(pf32Sym, isExactCanonical)
+                            if (candP3 != null) {
+                                p3GroupInfo = candP3
+                                pf32Sym = candP3.modelSym
+                            }
+                        }
+                        if (p3GroupInfo == null && group.none { it.phase == "nasal_release" || it.phase == "lateral_release" }) {
+                            val candC3 = M33Phase3DiacriticRules.resolvePhase3ConsAtrRtrJob(pf32Sym, isExactCanonical)
+                            if (candC3 != null) {
+                                p3ConsGroupInfo = candC3
+                                pf32Sym = candC3.modelSym
+                            }
+                        }
+                    }
+                }
+                IpaPhonetics32.ipaToPhonFeatures32(pf32Sym)
             } else {
                 FloatArray(32)
             }
@@ -917,6 +1000,17 @@ class CoreSynthesisPipeline(
             val groupVoiced = !repSilent && group.any { sp ->
                 sp.voiced ?: IpaPhonetics32.isIpaVoiced(IpaPhonetics32.canonicalizeIpaLookup(sp.ipa))
             }
+            groupMetaList.add(
+                Phase3GroupMeta(
+                    singleSpan = group.size == 1,
+                    isSil = repSilent,
+                    isClosure = rep.phase in setOf("closure", "nasal_release", "lateral_release"),
+                    isVoiced = groupVoiced,
+                    ipa = rep.ipa,
+                    s0 = gS0,
+                    s1 = gS1,
+                ),
+            )
             for (idx in gS0 until gS1) {
                 segVoiced50[idx] = if (groupVoiced) 1f else 0f
                 phase4[idx * 4 + 3] = if (groupVoiced) 1f else 0f
@@ -926,14 +1020,20 @@ class CoreSynthesisPipeline(
             val hasSepRelAndAsp = group.any { it.phase == "release" } && group.any { it.phase == "aspiration" }
             for (seg in group) {
                 val segSilent = seg.phase == "silence" || seg.ipa == "sil"
-                val effIpa = if (segSilent) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(seg.ipa))
+                val effIpaOrig = if (segSilent) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(seg.ipa))
+                val effIpa = when {
+                    segSilent -> "sil"
+                    p3GroupInfo != null -> p3GroupInfo.modelSym
+                    p3ConsGroupInfo != null -> p3ConsGroupInfo.modelSym
+                    else -> effIpaOrig
+                }
                 val segStartSec = seg.startSample.toDouble() / 48_000.0
                 val segEndSec = seg.endSample.toDouble() / 48_000.0
                 val isRel = seg.phase in setOf("release", "aspiration", "nasal_release", "lateral_release")
                 val isCl = seg.phase in setOf("closure", "nasal_release", "lateral_release")
                 val isStopOrAff = !segSilent && IpaPhonetics32.isIpaStopOrAffricate(effIpa)
                 val isAsp = seg.phase == "aspiration" || (seg.phase == "release" && isStopOrAff && effIpa.contains('ʰ'))
-                val segVoiced = !segSilent && (seg.voiced ?: IpaPhonetics32.isIpaVoiced(effIpa))
+                val segVoiced = !segSilent && (seg.voiced ?: IpaPhonetics32.isIpaVoiced(effIpaOrig))
 
                 val subIndices = collectFramesInRange(frameT50, segStartSec, segEndSec)
                 val s0: Int
@@ -965,7 +1065,8 @@ class CoreSynthesisPipeline(
                                 phase4[idx * 4 + 1] = 1f
                                 if (isAsp) phase4[idx * 4 + 2] = 1f
                             }
-                            val pose = poseBank.lookupPoseNorm(effIpa, isClosure = false, isAspiration = isAsp)
+                            val useRelAspPose = isAsp && !(hasSepRelAndAsp && vaGroupInfo != null && vaGroupInfo.isAffricate)
+                            val pose = poseBank.lookupPoseNorm(effIpa, isClosure = false, isAspiration = useRelAspPose)
                             for (idx in s0 until s1) System.arraycopy(pose, 0, rawBase33, idx * 33, 33)
                         }
                         "aspiration" -> {
@@ -1020,8 +1121,78 @@ class CoreSynthesisPipeline(
 
                 if (!segSilent) {
                     val spanLen = max(1, s1 - s0)
+                    if (p3GroupInfo != null) {
+                        val leftIsSil = gIdx == 0 || spanGroups[gIdx - 1].first().let { it.phase == "silence" || it.ipa == "sil" }
+                        val rightIsSil = (gIdx + 1 >= spanGroups.size) || spanGroups[gIdx + 1].first().let { it.phase == "silence" || it.ipa == "sil" }
+                        phase3VowelJobs.add(
+                            p3GroupInfo.copy(
+                                s0 = s0,
+                                s1 = s1,
+                                leftIsSil = leftIsSil,
+                                rightIsSil = rightIsSil,
+                            ),
+                        )
+                    } else if (p3ConsGroupInfo != null) {
+                        if (seg.phase == "closure") {
+                            p3ConsClSpans.add(s0 to s1)
+                        } else {
+                            p3ConsRelSpans.add(s0 to s1)
+                        }
+                    }
+                    if (vaGroupInfo != null) {
+                        when (seg.phase) {
+                            "closure" -> {
+                                vaClSpans.add(s0 to s1)
+                                if (vaGroupInfo.isVoicelessMurmur) {
+                                    for (idx in s0 until s1) {
+                                        segVoiced50[idx] = 0f
+                                        phase4[idx * 4 + 3] = 0f
+                                    }
+                                }
+                            }
+                            "aspiration" -> {
+                                vaAspSpans.add(s0 to s1)
+                                for (idx in s0 until s1) {
+                                    segVoiced50[idx] = 1f
+                                    phase4[idx * 4 + 3] = 1f
+                                }
+                            }
+                            "release", "normal" -> {
+                                vaRelSpans.add(s0 to s1)
+                                if (vaGroupInfo.isTrueVoiced || !hasSepRelAndAsp) {
+                                    for (idx in s0 until s1) {
+                                        segVoiced50[idx] = 1f
+                                        phase4[idx * 4 + 3] = 1f
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (apKind != null) {
+                        if (seg.phase == "aspiration") {
+                            apAspSpans.add(s0 to s1)
+                        } else if (seg.phase == "release" || seg.phase == "normal") {
+                            apRelSpans.add(s0 to s1)
+                        }
+                    }
+                    if (isSingingReq &&
+                        !segVoiced &&
+                        !segSilent &&
+                        seg.phase != "closure" &&
+                        !effIpaOrig.contains('\u031a') &&
+                        (seg.phase == "release" || seg.phase == "aspiration" ||
+                            pf32[s0 * 32 + 10] >= 0.5f || pf32[s0 * 32 + 11] >= 0.5f || pf32[s0 * 32 + 12] >= 0.5f)
+                    ) {
+                        for (idx in s0 until s1) {
+                            singingUnvQuietObstr50[idx] = true
+                            if (seg.phase == "release" && !isAsp) {
+                                singingUnvUnaspRel50[idx] = true
+                            }
+                        }
+                    }
                     appendSegmentArticulatoryPins(
                         effIpa = effIpa,
+                        effIpaOrig = effIpaOrig,
                         role = seg.phase,
                         isCl = isCl,
                         isRel = isRel,
@@ -1039,6 +1210,8 @@ class CoreSynthesisPipeline(
                         fvPostAspG50 = fvPostAspG50,
                         deferredPins = deferredPins,
                         deferredSrcPins = deferredSrcPins,
+                        p3VowelJob = p3GroupInfo,
+                        p2RaOovEntries = p2RaOovEntries,
                     )
 
                     // Pin custom authored pose targets when poseSource == "custom" (or modified "stored")
@@ -1132,13 +1305,18 @@ class CoreSynthesisPipeline(
                         }
                     }
 
-                    if (!isCl && IpaPhonetics32.hasPhonationDiacritics(effIpa)) {
+                    if (!isCl && IpaPhonetics32.hasPhonationDiacritics(effIpaOrig)) {
                         val bellS = bellEnv(spanLen, peak = 0.90f, edge = 0.25f)
-                        val srcPose = rawBase33.copyOfRange(s0 * 33 + 20, s0 * 33 + 33)
-                        val effNfdPhon = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpa))
+                        val phonPoseN = if ((p3GroupInfo != null || p3ConsGroupInfo != null) && !IpaPhonetics32.hasPhonationDiacritics(effIpa)) {
+                            poseBank.lookupPoseNorm(effIpaOrig, isClosure = false)
+                        } else {
+                            rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33)
+                        }
+                        val srcPose = phonPoseN.copyOfRange(20, 33)
+                        val effNfdPhon = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpaOrig))
                         val effIgnPhon = IpaPhonetics32.computeIgnoredDiacritics(effNfdPhon)
                         if (!segVoiced && effNfdPhon.contains('\u0348') && '\u0348' !in effIgnPhon && isRel) {
-                            val fPhys = M33Contract.denormalizeM33(rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33))
+                            val fPhys = M33Contract.denormalizeM33(phonPoseN)
                             fPhys[20] = max(fPhys[20], 920f)
                             fPhys[21] = max(fPhys[21], 0.085f)
                             fPhys[22] = max(fPhys[22], 0.085f)
@@ -1157,7 +1335,7 @@ class CoreSynthesisPipeline(
                             for (c in 0 until 13) pin13[r * 13 + c] = bellS[r]
                         }
                         deferredSrcPins.add(DeferredSrcPin(s0, s1, src13, pin13))
-                        if (segVoiced && IpaPhonetics32.hasActiveCreakyDiacritic(effIpa)) {
+                        if (segVoiced && IpaPhonetics32.hasActiveCreakyDiacritic(effIpaOrig)) {
                             for (idx in s0 until s1) creakDiac50[idx] = true
                         }
                     }
@@ -1198,6 +1376,42 @@ class CoreSynthesisPipeline(
                         }
                     }
                 }
+            }
+
+            if (p3ConsGroupInfo != null && (p3ConsClSpans.isNotEmpty() || p3ConsRelSpans.isNotEmpty())) {
+                phase3ConsAtrRtrJobs.add(
+                    p3ConsGroupInfo.copy(
+                        groupIdx = gIdx,
+                        clSpans = p3ConsClSpans.toList(),
+                        relSpans = p3ConsRelSpans.toList(),
+                    ),
+                )
+            }
+            if (vaGroupInfo != null && (vaClSpans.isNotEmpty() || vaRelSpans.isNotEmpty() || vaAspSpans.isNotEmpty())) {
+                voicedAspJobs.add(
+                    VoicedAspJob(
+                        groupIdx = gIdx,
+                        clSpans = vaClSpans.toList(),
+                        relSpans = vaRelSpans.toList(),
+                        aspSpans = vaAspSpans.toList(),
+                        isTrueVoiced = vaGroupInfo.isTrueVoiced,
+                        isAffricate = vaGroupInfo.isAffricate,
+                        hasSepRelAndAsp = hasSepRelAndAsp,
+                    ),
+                )
+            }
+            if (apKind != null && (apRelSpans.isNotEmpty() || apAspSpans.isNotEmpty())) {
+                alveolopalatalJobs.add(
+                    AlveoloPalatalJob(
+                        kind = apKind,
+                        relSpans = apRelSpans.toList(),
+                        aspSpans = apAspSpans.toList(),
+                        hasSepRelAndAsp = hasSepRelAndAsp,
+                    ),
+                )
+            }
+            if (p2RaOovEntries.isNotEmpty()) {
+                mergeP2RaOovEntries(p2RaOovEntries, pf32, gS0, deferredPins)
             }
         }
 
@@ -1276,6 +1490,34 @@ class CoreSynthesisPipeline(
         val prLk50 = FloatArray(n50) { t ->
             val v = locks200[sample[t] * 27 + 18]
             if (voqsS14Mask50[t]) max(v, 1f) else v
+        }
+        val singingObstrScaleMask50 = BooleanArray(n50)
+        val singingQuietLiftMask50 = BooleanArray(n50)
+        if (isSingingReq) {
+            for (t in 0 until n50) {
+                val s = sample[t]
+                if (singingUnvUnaspRel50[t] && prLk50[t] > 1e-3f && voLk50[t] <= 1e-3f && !refCovered200[s] && !voqsS14Mask50[t]) {
+                    singingObstrScaleMask50[t] = true
+                    prLk50[t] = 0f
+                }
+            }
+            for (t in 0 until n50) {
+                val s = sample[t]
+                val rawPa = req.pressurePa[s]
+                if (singingUnvQuietObstr50[t] &&
+                    !singingObstrScaleMask50[t] &&
+                    prLk50[t] > 1e-3f &&
+                    rawPa > 30f && rawPa < 780f &&
+                    voLk50[t] <= 1e-3f &&
+                    !refCovered200[s] &&
+                    !voqsS14Mask50[t]
+                ) {
+                    singingQuietLiftMask50[t] = true
+                    val liftedPa = (780f - 0.18f * (780f - rawPa)).coerceIn(740f, 780f)
+                    rawM33Phys50[t * 33 + 20] = liftedPa
+                    rawM33Norm50[t * 33 + 20] = 2f * (liftedPa - M33Contract.M33_MIN[20]) / (M33Contract.M33_MAX[20] - M33Contract.M33_MIN[20]) - 1f
+                }
+            }
         }
 
         for (dsp in deferredSrcPins) {
@@ -1452,6 +1694,91 @@ class CoreSynthesisPipeline(
                 val nVal = m33NormOut[base + j].coerceIn(-1f, 1f)
                 m33Final[base + j] = 0.5f * (nVal + 1f) * (M33Contract.M33_MAX[j] - M33Contract.M33_MIN[j]) + M33Contract.M33_MIN[j]
             }
+        }
+        val voLockedAll50 = BooleanArray(n50) { t -> voLk50[t] > 1e-3f }
+        val prLockedAll50 = BooleanArray(n50) { t -> prLk50[t] > 1e-3f }
+        val refOrAnchorAll50 = BooleanArray(n50) { t -> refCovered200[sample[t]] || anchor50[t] }
+        if (M33Phase3DiacriticRules.ENABLE_M33_VOWEL_DIACRITIC_DELTA &&
+            (phase3VowelJobs.isNotEmpty() || phase3ConsAtrRtrJobs.isNotEmpty())
+        ) {
+            applyPhase3DiacriticJobs50hz(
+                m33PhysFlat = m33Final,
+                n50 = n50,
+                tract2AreaFile = tract2AreaFile,
+                phase3VowelJobs = phase3VowelJobs,
+                phase3ConsAtrRtrJobs = phase3ConsAtrRtrJobs,
+                groupMetaList = groupMetaList,
+                rawF0_50 = rawF0_50,
+                voicedIn50 = voicedIn,
+                voqsS14Mask50 = voqsS14Mask50,
+                voLockedAll50 = voLockedAll50,
+                prLockedAll50 = prLockedAll50,
+                phase3LhBase50 = phase3LhBase50,
+                phase3LhDelta50 = phase3LhDelta50,
+                isTailBlocked = { tv0, tv1 ->
+                    var blocked = false
+                    for (t in tv0 until tv1) {
+                        val s = sample[t]
+                        val lOff = s * 27
+                        if (customSpan200[s] ||
+                            protectedWeights200[s] > 1e-3f ||
+                            refCovered200[s] ||
+                            (useRefInpaint && keepRef200[s] >= 0.99f) ||
+                            manRoot200[s] ||
+                            abs(lh200[s]) > 1e-3f ||
+                            (0 until 17).any { locks200[lOff + it] > 1e-3f }
+                        ) {
+                            blocked = true
+                            break
+                        }
+                    }
+                    blocked
+                },
+            )
+        }
+        if (voicedAspJobs.isNotEmpty()) {
+            applyVoicedAspJobs50hz(
+                m33PhysFlat = m33Final,
+                n50 = n50,
+                voicedAspJobs = voicedAspJobs,
+                groupMetaList = groupMetaList,
+                voLockedAll50 = voLockedAll50,
+                prLockedAll50 = prLockedAll50,
+                refOrAnchor50 = refOrAnchorAll50,
+                lhActive50 = BooleanArray(n50) { t -> abs(lh200[sample[t]]) > 1e-3f },
+                voqsS14Mask50 = voqsS14Mask50,
+                phase3LhBase50 = phase3LhBase50,
+                phase3LhDelta50 = phase3LhDelta50,
+                allowF0Dip = !req.pitchAuthored && !req.isSinging,
+                voicedAspF0St50 = voicedAspF0St50,
+            )
+        }
+        if (isSingingReq) {
+            for (t in 0 until n50) {
+                val base = t * 33
+                if (singingObstrScaleMask50[t] && !anchor50[t]) {
+                    val dynR = (req.pressurePa[sample[t]] / 800f).coerceIn(0.96f, 1.12f)
+                    val curPr = m33Final[base + 20]
+                    val maxPr = min(M33Contract.M33_MAX[20], max(curPr, 890f))
+                    m33Final[base + 20] = (curPr * dynR).coerceIn(M33Contract.M33_MIN[20], maxPr)
+                }
+                if (singingQuietLiftMask50[t] && !anchor50[t]) {
+                    m33Final[base + 20] = max(m33Final[base + 20], rawM33Phys50[base + 20])
+                    singingObstrScaleMask50[t] = true
+                }
+            }
+        }
+        if (alveolopalatalJobs.isNotEmpty()) {
+            applyAlveoloPalatalAspFloor50hz(
+                m33PhysFlat = m33Final,
+                n50 = n50,
+                alveolopalatalJobs = alveolopalatalJobs,
+                voLockedAll50 = voLockedAll50,
+                refOrAnchor50 = refOrAnchorAll50,
+            )
+        }
+        for (t in 0 until n50) {
+            val base = t * 33
             if (unvDynPrCap50[t] && prLk50[t] <= 1e-3f && voLk50[t] <= 1e-3f && !anchor50[t]) {
                 m33Final[base + 20] = min(m33Final[base + 20], 890f)
             }
@@ -1530,7 +1857,7 @@ class CoreSynthesisPipeline(
                 val w = max(locks200[lOff + c], protectedWeights200[s]).coerceIn(0f, 1f)
                 if (w > 1e-4f) m33Final[base + c] = (1f - w) * m33Final[base + c] + w * rawM33Phys50[rawBase + c]
             }
-            val prW = locks200[lOff + 18]
+            val prW = if (singingObstrScaleMask50[t]) 0f else locks200[lOff + 18]
             if (prW > 1e-4f) m33Final[base + 20] = (1f - prW) * m33Final[base + 20] + prW * rawM33Phys50[rawBase + 20]
             if (voLk50[t] > 1e-3f) {
                 val vW = voLk50[t]
@@ -1570,7 +1897,8 @@ class CoreSynthesisPipeline(
             useRefInpaint = useRefInpaint,
         )
 
-        // Exact 50 Hz unreleased coda glottal stop `ʔ` mask (matches upstream keyframe_lite.py)
+        // Exact 50 Hz unreleased coda glottal stop `ʔ` mask (matches upstream keyframe_lite.py).
+        // Intentionally overrides syllable-level `pressure_locks` so dynamic envelopes never burst a glottal stop coda.
         val codaGlot50 = computeCodaGlottalMask50hz(req.spans, frameT50, n50, m33UnvClean50)
         for (t in 0 until n50) {
             if (!codaGlot50[t]) continue
@@ -1578,7 +1906,7 @@ class CoreSynthesisPipeline(
             val lOff = s * 27
             val glottisLocked = (19 until 27).any { locks200[lOff + it] > 1e-3f }
             val refKept = useRefInpaint && keepRef200[s] > 1e-3f
-            if (zeroSil50[t] || locks200[lOff + 18] > 1e-3f || glottisLocked || anchor50[t] || refKept || voqsS14Mask50[t]) {
+            if (zeroSil50[t] || glottisLocked || anchor50[t] || refKept || voqsS14Mask50[t]) {
                 codaGlot50[t] = false
             }
         }
@@ -1634,7 +1962,13 @@ class CoreSynthesisPipeline(
                 val lhActive = abs(lh200[s]) > 1e-3f
                 val isKeepRef = useRefInpaint && keepRef200[s] > 1e-3f
                 if (!lhActive && !voqsS14Mask50[t] && !isKeepRef) {
-                    m33Final[t * 33 + 19] = m33Final[t * 33 + 19].coerceIn(-0.14f, 0.14f)
+                    if (abs(phase3LhDelta50[t]) > 1e-6f) {
+                        val clippedBaseLh = phase3LhBase50[t].coerceIn(-0.14f, 0.14f)
+                        m33Final[t * 33 + 19] = (clippedBaseLh + phase3LhDelta50[t])
+                            .coerceIn(M33Contract.M33_MIN[19], M33Contract.M33_MAX[19])
+                    } else {
+                        m33Final[t * 33 + 19] = m33Final[t * 33 + 19].coerceIn(-0.14f, 0.14f)
+                    }
                 }
             }
         }
@@ -1665,6 +1999,10 @@ class CoreSynthesisPipeline(
                 m33Final[base + 25] = min(m33Final[base + 25], -0.04f)
                 m33Final[base + 30] = 0f
                 voicedFinal[t] = 0f
+            }
+            if (!zeroSil50[t] && voicedFinal[t] > 0.25f && abs(voicedAspF0St50[t]) > 1e-4f) {
+                f0Final[t] = (f0Final[t] * 2.0.pow(voicedAspF0St50[t].toDouble() / 12.0).toFloat())
+                    .coerceIn(20f, 3200f)
             }
             for (j in 0 until 33) {
                 m33Final[base + j] = m33Final[base + j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
@@ -1859,6 +2197,639 @@ class CoreSynthesisPipeline(
         return out
     }
 
+    private data class P2RaOovEntry(
+        val role: String,
+        val s0: Int,
+        val s1: Int,
+        val pinIdx: Int,
+        val pose20: FloatArray,
+        val org20: FloatArray,
+        val effIpa: String,
+    )
+
+    private data class Phase3GroupMeta(
+        val singleSpan: Boolean,
+        val isSil: Boolean,
+        val isClosure: Boolean,
+        val isVoiced: Boolean,
+        val ipa: String,
+        val s0: Int,
+        val s1: Int,
+    )
+
+    private data class VoicedAspJob(
+        val groupIdx: Int,
+        val clSpans: List<Pair<Int, Int>>,
+        val relSpans: List<Pair<Int, Int>>,
+        val aspSpans: List<Pair<Int, Int>>,
+        val isTrueVoiced: Boolean,
+        val isAffricate: Boolean,
+        val hasSepRelAndAsp: Boolean,
+    )
+
+    private data class AlveoloPalatalJob(
+        val kind: String,
+        val relSpans: List<Pair<Int, Int>>,
+        val aspSpans: List<Pair<Int, Int>>,
+        val hasSepRelAndAsp: Boolean,
+    )
+
+    private fun applyVoicedAspJobs50hz(
+        m33PhysFlat: FloatArray,
+        n50: Int,
+        voicedAspJobs: List<VoicedAspJob>,
+        groupMetaList: List<Phase3GroupMeta>,
+        voLockedAll50: BooleanArray?,
+        prLockedAll50: BooleanArray?,
+        refOrAnchor50: BooleanArray?,
+        lhActive50: BooleanArray?,
+        voqsS14Mask50: BooleanArray?,
+        phase3LhBase50: FloatArray?,
+        phase3LhDelta50: FloatArray?,
+        allowF0Dip: Boolean,
+        voicedAspF0St50: FloatArray?,
+    ) {
+        val vaSrc = IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13
+        val vaAffRel = IpaPhonetics32.CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13
+        val vaCarry = IpaPhonetics32.CALIBRATED_VOICED_ASP_CARRYOVER_SOURCE13
+        val carrySonorants = setOf("j", "w", "ɥ", "l", "ɭ", "ʎ", "ɹ", "ɻ", "r", "ʋ", "ɰ")
+        val carryEnv = floatArrayOf(0.76f, 0.44f, 0.18f)
+        val dipEnv = floatArrayOf(0.85f, 0.45f, 0.15f)
+
+        fun isOk(t: Int): Boolean {
+            if (voLockedAll50 != null && voLockedAll50[t]) return false
+            if (refOrAnchor50 != null && refOrAnchor50[t]) return false
+            return true
+        }
+        fun isLhOk(t: Int): Boolean {
+            if (!isOk(t)) return false
+            if (lhActive50 != null && lhActive50[t]) return false
+            if (voqsS14Mask50 != null && voqsS14Mask50[t]) return false
+            return true
+        }
+
+        for (vajob in voicedAspJobs) {
+            var consEndMax = 0
+            // Phase 1: Clean closure bar
+            for ((cs0Raw, cs1Raw) in vajob.clSpans) {
+                val cs0 = cs0Raw.coerceIn(0, n50)
+                val cs1 = cs1Raw.coerceIn(cs0, n50)
+                if (cs1 <= cs0) continue
+                consEndMax = max(consEndMax, cs1)
+                for (t in cs0 until cs1) {
+                    if (!isOk(t)) continue
+                    val off = t * 33
+                    if (vajob.isTrueVoiced) {
+                        m33PhysFlat[off + 21] = min(m33PhysFlat[off + 21], 0.052f)
+                        m33PhysFlat[off + 22] = min(m33PhysFlat[off + 22], 0.052f)
+                        m33PhysFlat[off + 23] = min(m33PhysFlat[off + 23], 0.024f)
+                        m33PhysFlat[off + 25] = max(m33PhysFlat[off + 25], 0.56f)
+                        m33PhysFlat[off + 26] = min(m33PhysFlat[off + 26], 3.5f)
+                        m33PhysFlat[off + 30] = min(m33PhysFlat[off + 30], 0.045f)
+                        m33PhysFlat[off + 32] = min(m33PhysFlat[off + 32], 1.2f)
+                    } else {
+                        m33PhysFlat[off + 25] = min(m33PhysFlat[off + 25], -0.08f)
+                        m33PhysFlat[off + 26] = min(m33PhysFlat[off + 26], 2.5f)
+                        m33PhysFlat[off + 30] = min(m33PhysFlat[off + 30], 0.04f)
+                        m33PhysFlat[off + 32] = min(m33PhysFlat[off + 32], 0.8f)
+                    }
+                }
+            }
+
+            // Phase 2: Calibrated breathy murmur on release & aspiration
+            val clEndMax = vajob.clSpans.maxOfOrNull { it.second } ?: 0
+            val phase2Specs = ArrayList<Triple<Int, Int, Pair<FloatArray, Float>>>()
+            for ((rs0, rs1) in vajob.relSpans) {
+                val rEff = if (vajob.clSpans.isNotEmpty() && rs1 > clEndMax) max(rs0, clEndMax) else rs0
+                if (rs1 <= rEff) continue
+                consEndMax = max(consEndMax, rs1)
+                when {
+                    vajob.isAffricate && vajob.hasSepRelAndAsp -> phase2Specs.add(Triple(rEff, rs1, vaAffRel to 0.82f))
+                    vajob.isTrueVoiced || !vajob.hasSepRelAndAsp -> phase2Specs.add(Triple(rEff, rs1, vaSrc to 0.88f))
+                }
+            }
+            for ((as0, as1) in vajob.aspSpans) {
+                val aEff = if (vajob.clSpans.isNotEmpty() && as1 > clEndMax) max(as0, clEndMax) else as0
+                if (as1 <= aEff) continue
+                consEndMax = max(consEndMax, as1)
+                phase2Specs.add(Triple(aEff, as1, vaSrc to 0.90f))
+            }
+            for ((ps0Raw, ps1Raw, tgtAndW) in phase2Specs) {
+                val ps0 = ps0Raw.coerceIn(0, n50)
+                val ps1 = ps1Raw.coerceIn(ps0, n50)
+                val tgt13 = tgtAndW.first
+                val w = tgtAndW.second
+                for (t in ps0 until ps1) {
+                    if (!isOk(t)) continue
+                    val off = t * 33
+                    for (c in 1 until 13) {
+                        m33PhysFlat[off + 20 + c] = (1f - w) * m33PhysFlat[off + 20 + c] + w * tgt13[c]
+                    }
+                    if (prLockedAll50 == null || !prLockedAll50[t]) {
+                        m33PhysFlat[off + 20] = max(m33PhysFlat[off + 20], tgt13[0])
+                    }
+                    if (isLhOk(t)) {
+                        val preLh = m33PhysFlat[off + 19]
+                        m33PhysFlat[off + 19] = (preLh - 0.10f).coerceIn(M33Contract.M33_MIN[19], M33Contract.M33_MAX[19])
+                        if (phase3LhBase50 != null && phase3LhDelta50 != null) {
+                            if (abs(phase3LhDelta50[t]) <= 1e-6f) phase3LhBase50[t] = preLh
+                            phase3LhDelta50[t] -= 0.10f
+                        }
+                    }
+                }
+            }
+
+            // Phase 3: Decaying breathy carryover (40-60 ms) into following unmarked vowel/sonorant
+            val nxtIdx = vajob.groupIdx + 1
+            if (nxtIdx !in groupMetaList.indices) continue
+            val nxtMeta = groupMetaList[nxtIdx]
+            if (!(nxtMeta.singleSpan && !nxtMeta.isSil && !nxtMeta.isClosure && nxtMeta.isVoiced)) continue
+            val nxtLk = IpaPhonetics32.canonicalizeIpaLookup(nxtMeta.ipa)
+            val nxtNfd = IpaPhonetics32.decomposePrecomposedIpa(IpaPhonetics32.canonicalizeAffricateIpa(nxtLk))
+            if (nxtNfd.any { it in M33Phase3DiacriticRules.EXPLICIT_PHONATION_FOR_SRC_SKIP }) continue
+            val (nxtBase, _) = IpaPhonetics32.validateIpaDiacriticsBase(nxtNfd)
+            val nxtInfo = IpaPhonetics32.classifyIpaForDiacritics(nxtBase)
+            val isCarryTarget = nxtInfo.kind == "vowel" || nxtBase in carrySonorants
+            if (!isCarryTarget) continue
+            val vFrames = max(1, nxtMeta.s1 - nxtMeta.s0)
+            val nT = min(3, max(1, round(vFrames * 0.45).toInt()))
+            val tv0 = max(0, max(nxtMeta.s0, consEndMax))
+            val tv1 = min(n50, min(nxtMeta.s1, tv0 + nT))
+            for (r in 0 until (tv1 - tv0).coerceAtLeast(0)) {
+                val t = tv0 + r
+                if (!isOk(t)) continue
+                val off = t * 33
+                val w = carryEnv[r]
+                for (c in 1 until 13) {
+                    m33PhysFlat[off + 20 + c] = (1f - w) * m33PhysFlat[off + 20 + c] + w * vaCarry[c]
+                }
+                if (prLockedAll50 == null || !prLockedAll50[t]) {
+                    val prTgt = (1f - w) * m33PhysFlat[off + 20] + w * vaCarry[0]
+                    m33PhysFlat[off + 20] = max(m33PhysFlat[off + 20], prTgt)
+                }
+                if (isLhOk(t)) {
+                    val preLh = m33PhysFlat[off + 19]
+                    val dLh = -0.08f * w
+                    m33PhysFlat[off + 19] = (preLh + dLh).coerceIn(M33Contract.M33_MIN[19], M33Contract.M33_MAX[19])
+                    if (phase3LhBase50 != null && phase3LhDelta50 != null) {
+                        if (abs(phase3LhDelta50[t]) <= 1e-6f) phase3LhBase50[t] = preLh
+                        phase3LhDelta50[t] += dLh
+                    }
+                }
+                if (allowF0Dip && voicedAspF0St50 != null) {
+                    voicedAspF0St50[t] = min(voicedAspF0St50[t], -0.95f * dipEnv[r])
+                }
+            }
+        }
+    }
+
+    private fun applyAlveoloPalatalAspFloor50hz(
+        m33PhysFlat: FloatArray,
+        n50: Int,
+        alveolopalatalJobs: List<AlveoloPalatalJob>,
+        voLockedAll50: BooleanArray?,
+        refOrAnchor50: BooleanArray?,
+    ) {
+        for (apj in alveolopalatalJobs) {
+            if (apj.kind != "tɕʰ") continue
+            for ((as0Raw, as1Raw) in apj.aspSpans) {
+                val as0 = as0Raw.coerceIn(0, n50)
+                val as1 = as1Raw.coerceIn(as0, n50)
+                for (t in as0 until as1) {
+                    if (voLockedAll50 != null && voLockedAll50[t]) continue
+                    if (refOrAnchor50 != null && refOrAnchor50[t]) continue
+                    val off = t * 33
+                    m33PhysFlat[off + 21] = max(m33PhysFlat[off + 21], 0.145f)
+                    m33PhysFlat[off + 22] = max(m33PhysFlat[off + 22], 0.140f)
+                    m33PhysFlat[off + 23] = max(m33PhysFlat[off + 23], 0.095f)
+                    m33PhysFlat[off + 30] = max(m33PhysFlat[off + 30], 0.46f)
+                    m33PhysFlat[off + 31] = max(m33PhysFlat[off + 31], 0.06f)
+                    m33PhysFlat[off + 20] = max(m33PhysFlat[off + 20], 840f).coerceIn(M33Contract.M33_MIN[20], 885f)
+                }
+            }
+        }
+    }
+
+    private fun mergeP2RaOovEntries(
+        p2RaOovEntries: List<P2RaOovEntry>,
+        pf32: FloatArray,
+        gS0: Int,
+        deferredPins: MutableList<DeferredPin>,
+    ) {
+        val relItems = p2RaOovEntries.filter { it.role == "release" }
+        val aspItems = p2RaOovEntries.filter { it.role == "aspiration" }
+        if (relItems.isEmpty() || aspItems.isEmpty()) return
+        val repIpaP2 = relItems[0].effIpa
+        val actDP2 = IpaPhonetics32.activeArticulatoryDiacritics(repIpaP2)
+        val featRow = pf32.copyOfRange(gS0 * 32, gS0 * 32 + 32)
+        val secDimsP2 = IpaPhonetics32.m33SecondaryDiacriticDims(actDP2, featRow)
+        if (secDimsP2.isEmpty()) return
+        val u0 = p2RaOovEntries.minOf { it.s0 }
+        val u1 = p2RaOovEntries.maxOf { it.s1 }
+        val spanRa = max(1, u1 - u0)
+        for (entry in p2RaOovEntries) {
+            val prev = deferredPins[entry.pinIdx]
+            val newMask = prev.pin20.copyOf()
+            val pSpan = prev.endFrame - prev.startFrame
+            for (r in 0 until pSpan) {
+                for (sd in secDimsP2) newMask[r * 20 + sd] = 0f
+            }
+            deferredPins[entry.pinIdx] = DeferredPin(prev.startFrame, prev.endFrame, prev.target20, newMask)
+        }
+        val secEnv = M33Phase3DiacriticRules.flatTopSecondaryEnv(spanRa, peak = 0.88f, edgeScale = 0.6f)
+        val relPose20 = relItems[0].pose20
+        val relOrg20 = relItems[0].org20
+        val secTgt = FloatArray(spanRa * 20)
+        val secMask = FloatArray(spanRa * 20)
+        for (r in 0 until spanRa) {
+            System.arraycopy(relPose20, 0, secTgt, r * 20, 20)
+            for (sd in secDimsP2) {
+                secMask[r * 20 + sd] = secEnv[r] * max(relOrg20[sd], 0.85f)
+            }
+        }
+        deferredPins.add(DeferredPin(u0, u1, secTgt, secMask))
+    }
+
+    private suspend fun applyPhase3DiacriticJobs50hz(
+        m33PhysFlat: FloatArray,
+        n50: Int,
+        tract2AreaFile: File?,
+        phase3VowelJobs: List<Phase3VowelJob>,
+        phase3ConsAtrRtrJobs: List<Phase3ConsAtrRtrJob>,
+        groupMetaList: List<Phase3GroupMeta>,
+        rawF0_50: FloatArray,
+        voicedIn50: FloatArray,
+        voqsS14Mask50: BooleanArray?,
+        voLockedAll50: BooleanArray?,
+        prLockedAll50: BooleanArray?,
+        phase3LhBase50: FloatArray?,
+        phase3LhDelta50: FloatArray?,
+        isTailBlocked: (tv0: Int, tv1: Int) -> Boolean,
+    ) {
+        fun normalizeFlatTract20(phys33Flat: FloatArray, count: Int): FloatArray {
+            val out = FloatArray(count * 20)
+            for (r in 0 until count) {
+                val srcOff = r * 33
+                val dstOff = r * 20
+                for (d in 0 until 20) {
+                    val lo = M33Contract.M33_MIN[d]
+                    val hi = M33Contract.M33_MAX[d]
+                    out[dstOff + d] = (2f * (phys33Flat[srcOff + d].coerceIn(lo, hi) - lo) / (hi - lo) - 1f)
+                }
+            }
+            return out
+        }
+
+        // 1. Phase 3 vowel quality diacritic delta + OptB vowel ATR/RTR
+        for (job in phase3VowelJobs) {
+            val js0 = job.s0.coerceIn(0, n50)
+            val js1 = job.s1.coerceIn(js0, n50)
+            val jspan = js1 - js0
+            if (jspan <= 0) continue
+
+            val mCore = M33Phase3DiacriticRules.computeVowelCoreM33(m33PhysFlat, js0, js1)
+            val (delta20, delta33Src) = M33Phase3DiacriticRules.computePhase3VowelDeltas(mCore, job)
+            val env = M33Phase3DiacriticRules.computePhase3VowelEnv(jspan, job.leftIsSil, job.rightIsSil)
+            val preSeg = m33PhysFlat.copyOfRange(js0 * 33, js1 * 33)
+
+            var guardScale = 1.0f
+            if (tract2AreaFile != null) {
+                runCatching {
+                    val probeCount: Int
+                    val probeBase33: FloatArray
+                    val probeEnv: FloatArray
+                    if (job.hasAtrRtr) {
+                        probeCount = jspan
+                        probeBase33 = preSeg
+                        probeEnv = env
+                    } else if (jspan >= 2) {
+                        probeCount = 3
+                        probeBase33 = FloatArray(3 * 33)
+                        System.arraycopy(preSeg, 0, probeBase33, 0, 33)
+                        System.arraycopy(mCore, 0, probeBase33, 33, 33)
+                        System.arraycopy(preSeg, (jspan - 1) * 33, probeBase33, 66, 33)
+                        probeEnv = floatArrayOf(env[0], 1.0f, env[jspan - 1])
+                    } else {
+                        probeCount = 1
+                        probeBase33 = mCore.copyOf()
+                        probeEnv = floatArrayOf(env[0])
+                    }
+                    val baseA6 = predictAreaBatch6(tract2AreaFile, normalizeFlatTract20(probeBase33, probeCount), probeCount)
+                    val floorProbe = FloatArray(probeCount) { r ->
+                        var mn = Float.POSITIVE_INFINITY
+                        for (z in 0 until 5) mn = min(mn, baseA6[r * 6 + z])
+                        min(0.20f, if (mn.isFinite()) mn else 0.20f)
+                    }
+                    suspend fun probesOk(scale: Float): Boolean {
+                        val cand33 = probeBase33.copyOf()
+                        M33Phase3DiacriticRules.applyPhase3Delta20ToFlat33(
+                            baseFlat33 = probeBase33,
+                            outFlat33 = cand33,
+                            outOffsetFrames = 0,
+                            frameCount = probeCount,
+                            delta20 = delta20,
+                            env = probeEnv,
+                            scale = scale,
+                        )
+                        val candA6 = predictAreaBatch6(tract2AreaFile, normalizeFlatTract20(cand33, probeCount), probeCount)
+                        for (r in 0 until probeCount) {
+                            var mn = Float.POSITIVE_INFINITY
+                            for (z in 0 until 5) mn = min(mn, candA6[r * 6 + z])
+                            if (mn < floorProbe[r] - 1e-4f) return false
+                        }
+                        return true
+                    }
+                    if (!probesOk(1.0f)) {
+                        var loS = 0.0f
+                        var hiS = 1.0f
+                        repeat(7) {
+                            val midS = 0.5f * (loS + hiS)
+                            if (probesOk(midS)) loS = midS else hiS = midS
+                        }
+                        guardScale = loS
+                    }
+                }
+            }
+
+            val preLh = FloatArray(jspan) { r -> preSeg[r * 33 + 19] }
+            M33Phase3DiacriticRules.applyPhase3Delta20ToFlat33(
+                baseFlat33 = preSeg,
+                outFlat33 = m33PhysFlat,
+                outOffsetFrames = js0,
+                frameCount = jspan,
+                delta20 = delta20,
+                env = env,
+                scale = guardScale,
+            )
+            if (voqsS14Mask50 != null) {
+                for (r in 0 until jspan) {
+                    if (voqsS14Mask50[js0 + r]) {
+                        m33PhysFlat[(js0 + r) * 33 + 19] = preLh[r]
+                    }
+                }
+            }
+            if (delta33Src != null) {
+                M33Phase3DiacriticRules.applyOptbSafeSourceDelta(
+                    segBaseFlat = preSeg,
+                    segOutFlat = m33PhysFlat,
+                    outOffsetFrames = js0,
+                    frameCount = jspan,
+                    delta33 = delta33Src,
+                    env = env,
+                    scale = guardScale,
+                    f0Seg = rawF0_50,
+                    f0Offset = js0,
+                    voSeg = voicedIn50,
+                    voOffset = js0,
+                    allowSource = !job.hasExplPhon,
+                    voLockedSeg = voLockedAll50,
+                    voLockedOffset = js0,
+                    prLockedSeg = prLockedAll50,
+                    prLockedOffset = js0,
+                )
+            }
+            if (job.hasAtrRtr && phase3LhBase50 != null && phase3LhDelta50 != null) {
+                for (r in 0 until jspan) {
+                    val t = js0 + r
+                    val isVoqs = voqsS14Mask50 != null && voqsS14Mask50[t]
+                    phase3LhBase50[t] = preLh[r]
+                    phase3LhDelta50[t] = if (isVoqs) 0f else (env[r] * guardScale * delta20[19])
+                }
+            }
+        }
+
+        // 2. OptB Consonant & unt Middle Chinese ATR/RTR layered delta + CV carryover tail
+        for (cjob in phase3ConsAtrRtrJobs) {
+            val clSpans = cjob.clSpans
+            val relSpans = cjob.relSpans
+            if (clSpans.isEmpty() && relSpans.isEmpty()) continue
+            val refF = (if (relSpans.isNotEmpty()) relSpans[0].first else clSpans[0].first).coerceIn(0, max(0, n50 - 1))
+            val refM33 = m33PhysFlat.copyOfRange(refF * 33, refF * 33 + 33)
+            val deltas = M33Phase3DiacriticRules.computeOptbConsAtrRtrDeltas(refM33, cjob.base, cjob.isAtr)
+            val dCl = deltas.dClosure
+            val dRel = deltas.dRelease
+            val dTail = deltas.dTail
+            val tailW = deltas.tailWeights
+            val isSon = deltas.isSonorant
+
+            // 2a. Closure spans
+            val clEndMax = clSpans.maxOfOrNull { it.second } ?: 0
+            var consEndMax = clEndMax
+            for ((cs0Raw, cs1Raw) in clSpans) {
+                val cs0 = cs0Raw.coerceIn(0, n50)
+                val cs1 = cs1Raw.coerceIn(cs0, n50)
+                if (cs1 <= cs0) continue
+                for (t in cs0 until cs1) {
+                    val off = t * 33
+                    val preLh = m33PhysFlat[off + 19]
+                    val isVoqs = voqsS14Mask50 != null && voqsS14Mask50[t]
+                    for (d in 0 until 20) {
+                        if (d == 19 && isVoqs) continue
+                        m33PhysFlat[off + d] = (m33PhysFlat[off + d] + dCl[d]).coerceIn(M33Contract.M33_MIN[d], M33Contract.M33_MAX[d])
+                    }
+                    if (phase3LhBase50 != null && phase3LhDelta50 != null) {
+                        phase3LhBase50[t] = preLh
+                        phase3LhDelta50[t] = if (isVoqs) 0f else dCl[19]
+                    }
+                }
+            }
+
+            // 2b. Release / aspiration / fricative / sonorant spans with dual pharynx/oral-slit area guard
+            if (relSpans.isNotEmpty()) {
+                var rs0 = relSpans.minOf { it.first }.coerceAtLeast(0)
+                if (clSpans.isNotEmpty()) {
+                    rs0 = max(rs0, clEndMax)
+                }
+                val rs1 = relSpans.maxOf { it.second }.coerceAtMost(n50)
+                if (rs1 > rs0) {
+                    consEndMax = max(consEndMax, rs1)
+                    val rLen = rs1 - rs0
+                    val preRel = m33PhysFlat.copyOfRange(rs0 * 33, rs1 * 33)
+                    val envRel = FloatArray(rLen) { 1.0f }
+                    var relScale = 1.0f
+                    if (tract2AreaFile != null) {
+                        runCatching {
+                            val ba6R = predictAreaBatch6(tract2AreaFile, normalizeFlatTract20(preRel, rLen), rLen)
+                            val z4Fl = FloatArray(rLen) { r -> min(0.20f, ba6R[r * 6 + 4]) }
+                            val oralFl = FloatArray(rLen) { r ->
+                                var ob = Float.POSITIVE_INFINITY
+                                for (z in 0 until 4) ob = min(ob, ba6R[r * 6 + z])
+                                if (ob < 0.20f) ob * 0.72f else 0.16f
+                            }
+                            suspend fun relOk(scale: Float): Boolean {
+                                val cand33 = preRel.copyOf()
+                                for (r in 0 until rLen) {
+                                    val off = r * 33
+                                    for (d in 0 until 20) {
+                                        cand33[off + d] = (preRel[off + d] + scale * dRel[d])
+                                            .coerceIn(M33Contract.M33_MIN[d], M33Contract.M33_MAX[d])
+                                    }
+                                }
+                                val ca = predictAreaBatch6(tract2AreaFile, normalizeFlatTract20(cand33, rLen), rLen)
+                                for (r in 0 until rLen) {
+                                    if (ca[r * 6 + 4] < z4Fl[r] - 1e-4f) return false
+                                    var ob = Float.POSITIVE_INFINITY
+                                    for (z in 0 until 4) ob = min(ob, ca[r * 6 + z])
+                                    if (ob < oralFl[r] - 1e-4f) return false
+                                }
+                                return true
+                            }
+                            if (!relOk(1.0f)) {
+                                var loR = 0.0f
+                                var hiR = 1.0f
+                                repeat(7) {
+                                    val midR = 0.5f * (loR + hiR)
+                                    if (relOk(midR)) loR = midR else hiR = midR
+                                }
+                                relScale = loR
+                            }
+                        }
+                    }
+
+                    for (r in 0 until rLen) {
+                        val t = rs0 + r
+                        val off = t * 33
+                        val bOff = r * 33
+                        val preLh = preRel[bOff + 19]
+                        val isVoqs = voqsS14Mask50 != null && voqsS14Mask50[t]
+                        for (d in 0 until 20) {
+                            if (d == 19 && isVoqs) {
+                                m33PhysFlat[off + 19] = preLh
+                            } else {
+                                m33PhysFlat[off + d] = (preRel[bOff + d] + relScale * dRel[d])
+                                    .coerceIn(M33Contract.M33_MIN[d], M33Contract.M33_MAX[d])
+                            }
+                        }
+                        if (phase3LhBase50 != null && phase3LhDelta50 != null) {
+                            phase3LhBase50[t] = preLh
+                            phase3LhDelta50[t] = if (isVoqs) 0f else (relScale * dRel[19])
+                        }
+                    }
+                    M33Phase3DiacriticRules.applyOptbSafeSourceDelta(
+                        segBaseFlat = preRel,
+                        segOutFlat = m33PhysFlat,
+                        outOffsetFrames = rs0,
+                        frameCount = rLen,
+                        delta33 = dRel,
+                        env = envRel,
+                        scale = relScale,
+                        f0Seg = rawF0_50,
+                        f0Offset = rs0,
+                        voSeg = voicedIn50,
+                        voOffset = rs0,
+                        allowSource = isSon && !cjob.hasExplPhon,
+                        voLockedSeg = voLockedAll50,
+                        voLockedOffset = rs0,
+                        prLockedSeg = prLockedAll50,
+                        prLockedOffset = rs0,
+                    )
+                }
+            }
+
+            // 2c. CV carryover tail into immediately following unmarked voiced vowel (<= 3 frames & <= 45% dur)
+            val nxtIdx = cjob.groupIdx + 1
+            if (nxtIdx in groupMetaList.indices) {
+                val nxtMeta = groupMetaList[nxtIdx]
+                if (nxtMeta.singleSpan && !nxtMeta.isSil && !nxtMeta.isClosure && nxtMeta.isVoiced) {
+                    val nxtIpaLk = IpaPhonetics32.canonicalizeIpaLookup(nxtMeta.ipa)
+                    val nxtNfd = IpaPhonetics32.decomposePrecomposedIpa(IpaPhonetics32.canonicalizeAffricateIpa(nxtIpaLk))
+                    if (!nxtNfd.any { it in M33Phase3DiacriticRules.ATR_RTR_DIACRITICS }) {
+                        val (nxtBase, _) = IpaPhonetics32.validateIpaDiacriticsBase(nxtNfd)
+                        val nxtInfo = IpaPhonetics32.classifyIpaForDiacritics(nxtBase)
+                        if (nxtInfo.kind == "vowel") {
+                            val vFrames = max(1, nxtMeta.s1 - nxtMeta.s0)
+                            val nT = min(tailW.size, max(1, (vFrames * 0.45).toInt()))
+                            val tv0 = max(0, max(nxtMeta.s0, consEndMax))
+                            val tv1 = min(n50, min(nxtMeta.s1, tv0 + nT))
+                            if (tv1 > tv0 && !isTailBlocked(tv0, tv1)) {
+                                val tLen = tv1 - tv0
+                                val preTail = m33PhysFlat.copyOfRange(tv0 * 33, tv1 * 33)
+                                val envT = FloatArray(tLen) { r -> tailW[r] }
+                                var tScale = 1.0f
+                                if (tract2AreaFile != null) {
+                                    runCatching {
+                                        val ba6T = predictAreaBatch6(tract2AreaFile, normalizeFlatTract20(preTail, tLen), tLen)
+                                        val flT = FloatArray(tLen) { r ->
+                                            var mn = Float.POSITIVE_INFINITY
+                                            for (z in 0 until 5) mn = min(mn, ba6T[r * 6 + z])
+                                            min(0.20f, if (mn.isFinite()) mn else 0.20f)
+                                        }
+                                        suspend fun tailOk(scale: Float): Boolean {
+                                            val cand33 = preTail.copyOf()
+                                            for (r in 0 until tLen) {
+                                                val off = r * 33
+                                                val w = envT[r] * scale
+                                                for (d in 0 until 20) {
+                                                    cand33[off + d] = (preTail[off + d] + w * dTail[d])
+                                                        .coerceIn(M33Contract.M33_MIN[d], M33Contract.M33_MAX[d])
+                                                }
+                                            }
+                                            val ca = predictAreaBatch6(tract2AreaFile, normalizeFlatTract20(cand33, tLen), tLen)
+                                            for (r in 0 until tLen) {
+                                                var mn = Float.POSITIVE_INFINITY
+                                                for (z in 0 until 5) mn = min(mn, ca[r * 6 + z])
+                                                if (mn < flT[r] - 1e-4f) return false
+                                            }
+                                            return true
+                                        }
+                                        if (!tailOk(1.0f)) {
+                                            var loT = 0.0f
+                                            var hiT = 1.0f
+                                            repeat(7) {
+                                                val midT = 0.5f * (loT + hiT)
+                                                if (tailOk(midT)) loT = midT else hiT = midT
+                                            }
+                                            tScale = loT
+                                        }
+                                    }
+                                }
+                                for (r in 0 until tLen) {
+                                    val t = tv0 + r
+                                    val off = t * 33
+                                    val bOff = r * 33
+                                    val preLh = preTail[bOff + 19]
+                                    val isVoqs = voqsS14Mask50 != null && voqsS14Mask50[t]
+                                    val w = envT[r] * tScale
+                                    for (d in 0 until 20) {
+                                        if (d == 19 && isVoqs) {
+                                            m33PhysFlat[off + 19] = preLh
+                                        } else {
+                                            m33PhysFlat[off + d] = (preTail[bOff + d] + w * dTail[d])
+                                                .coerceIn(M33Contract.M33_MIN[d], M33Contract.M33_MAX[d])
+                                        }
+                                    }
+                                    if (phase3LhBase50 != null && phase3LhDelta50 != null) {
+                                        phase3LhBase50[t] = preLh
+                                        phase3LhDelta50[t] = if (isVoqs) 0f else (w * dTail[19])
+                                    }
+                                }
+                                val nxtHasExplPhon = nxtNfd.any { it in M33Phase3DiacriticRules.EXPLICIT_PHONATION_FOR_SRC_SKIP }
+                                M33Phase3DiacriticRules.applyOptbSafeSourceDelta(
+                                    segBaseFlat = preTail,
+                                    segOutFlat = m33PhysFlat,
+                                    outOffsetFrames = tv0,
+                                    frameCount = tLen,
+                                    delta33 = dTail,
+                                    env = envT,
+                                    scale = tScale,
+                                    f0Seg = rawF0_50,
+                                    f0Offset = tv0,
+                                    voSeg = voicedIn50,
+                                    voOffset = tv0,
+                                    allowSource = !cjob.hasExplPhon && !nxtHasExplPhon,
+                                    voLockedSeg = voLockedAll50,
+                                    voLockedOffset = tv0,
+                                    prLockedSeg = prLockedAll50,
+                                    prLockedOffset = tv0,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun appendSegmentArticulatoryPins(
         effIpa: String,
         role: String,
@@ -1878,8 +2849,11 @@ class CoreSynthesisPipeline(
         fvPostAspG50: FloatArray,
         deferredPins: MutableList<DeferredPin>,
         deferredSrcPins: MutableList<DeferredSrcPin>,
+        effIpaOrig: String = effIpa,
+        p3VowelJob: Phase3VowelJob? = null,
+        p2RaOovEntries: MutableList<P2RaOovEntry>? = null,
     ) {
-        val effNfd = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpa))
+        val effNfd = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpaOrig))
         val effIgnored = IpaPhonetics32.computeIgnoredDiacritics(effNfd)
         val recomposePin = !isCl && IpaPhonetics32.needsM33RecomposePin(effIpa)
         val exactInVocab = if (recomposePin) false else poseBank.isExactCanonicalSymbol(effIpa)
@@ -2037,17 +3011,38 @@ class CoreSynthesisPipeline(
                 System.arraycopy(pose20Target, 0, static20, r * 20, 20)
                 for (c in 0 until 20) pin20[r * 20 + c] = bell[r] * org20[c]
             }
+            if (spanLen == 2 && fvSeg == null && role != "nasal_release" && role != "lateral_release") {
+                val actD2 = IpaPhonetics32.activeArticulatoryDiacritics(effIpa)
+                val secDims2 = IpaPhonetics32.m33SecondaryDiacriticDims(actD2, pf32.copyOfRange(s0 * 32, s0 * 32 + 32))
+                if (secDims2.isNotEmpty()) {
+                    val secEnv2 = M33Phase3DiacriticRules.flatTopSecondaryEnv(2, peak = 0.88f, edgeScale = 0.6f)
+                    for (r in 0 until 2) {
+                        for (sd in secDims2) {
+                            pin20[r * 20 + sd] = secEnv2[r] * org20[sd]
+                        }
+                    }
+                }
+            }
+            val pinIdxAdded = deferredPins.size
             deferredPins.add(DeferredPin(s0, s1, static20, pin20))
+            if (p2RaOovEntries != null && (role == "release" || role == "aspiration") && !isCl && fvSeg == null) {
+                p2RaOovEntries.add(P2RaOovEntry(role, s0, s1, pinIdxAdded, pose20Target.copyOf(), org20.copyOf(), effIpa))
+            }
         }
 
         // Pure velum opening (VO/VS), lateral release, voiceless nasal & weak fricative bell pins
         if (!isCl && effNfd.contains('\u0303') && '\u0303' !in effIgnored) {
+            val velPoseN = if (p3VowelJob != null) {
+                poseBank.lookupPoseNorm("${p3VowelJob.base}\u0303", isClosure = false)
+            } else {
+                rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33)
+            }
             val vel20 = FloatArray(spanLen * 20)
             val velMask = FloatArray(spanLen * 20)
             val bellVs = bellEnv(spanLen, peak = 0.88f, edge = 0.35f)
             val bellVo = bellEnv(spanLen, peak = 0.92f, edge = 0.35f)
             for (r in 0 until spanLen) {
-                System.arraycopy(rawBase33, s0 * 33, vel20, r * 20, 20)
+                System.arraycopy(velPoseN, 0, vel20, r * 20, 20)
                 velMask[r * 20 + 6] = bellVs[r]
                 velMask[r * 20 + 7] = bellVo[r]
             }
@@ -2471,12 +3466,42 @@ class CoreSynthesisPipeline(
             )
         }
 
-        // Phrase positions (include Japanese accentPhraseEnd breaks matching upstream prosody_timeline.py:534)
+        // Auto-assign Seoul Korean AP `THLH` (TONE_GEN_H=13 / TONE_GEN_L=15) when caller omits KO tones
+        val koAccentBreaks = HashSet<Int>()
+        for (i in 0 until nSyls) {
+            if (syllables[i].accentPhraseEnd) koAccentBreaks.add(i)
+        }
+        if (maxToneId >= 15) {
+            var koI = 0
+            while (koI < nSyls) {
+                if (lidBySyl[koI] != LANG_KO) {
+                    koI++
+                    continue
+                }
+                var koJ = koI
+                while (koJ + 1 < nSyls &&
+                    lidBySyl[koJ + 1] == LANG_KO &&
+                    koJ !in koAccentBreaks &&
+                    punctBySyl[koJ] == PUNCT_NONE
+                ) {
+                    koJ++
+                }
+                if ((koI..koJ).all { tidBySyl[it] == TONE_NONE }) {
+                    val initHigh = ProsodyLogicHelpers.isKoApHighOnset(syllables[koI].text, normalizedPhonesBySyl[koI])
+                    val seq = ProsodyLogicHelpers.assignKoApThlhIds(koJ - koI + 1, initHigh)
+                    for (k in seq.indices) tidBySyl[koI + k] = seq[k]
+                }
+                koAccentBreaks.add(koJ)
+                koI = koJ + 1
+            }
+        }
+
+        // Phrase positions (include Japanese/Korean accentPhraseEnd breaks matching upstream prosody_timeline.py)
         val phraseGroups = ArrayList<MutableList<Int>>()
         phraseGroups.add(mutableListOf())
         for (i in 0 until nSyls) {
             phraseGroups.last().add(i)
-            val hasBreak = punctBySyl[i] != PUNCT_NONE || syllables[i].accentPhraseEnd
+            val hasBreak = punctBySyl[i] != PUNCT_NONE || i in koAccentBreaks
             if (hasBreak && i < nSyls - 1) {
                 phraseGroups.add(mutableListOf())
             }
@@ -2899,6 +3924,13 @@ class CoreSynthesisPipeline(
         val artTrillSpans = ArrayList<TrillSpanInput>()
         val onsetNasalArtPins = ArrayList<OnsetNasalPin>()
         val directSpans50 = ArrayList<AnnotationSpanInput>()
+        val phase3VowelJobs = ArrayList<Phase3VowelJob>()
+        val phase3ConsAtrRtrJobs = ArrayList<Phase3ConsAtrRtrJob>()
+        val voicedAspJobs = ArrayList<VoicedAspJob>()
+        val alveolopalatalJobs = ArrayList<AlveoloPalatalJob>()
+        val groupMetaList = ArrayList<Phase3GroupMeta>(phoneGroups.size)
+        val voicedAspF0St50 = FloatArray(tCount)
+        val isExactCanonical = poseBank.canonicalChecker()
         val firstNonSilGroupBySyl = HashMap<Int, Int>()
         for (grp in phoneGroups) {
             val firstEv = grp.firstOrNull() ?: continue
@@ -2914,7 +3946,7 @@ class CoreSynthesisPipeline(
             val gEnd = group.last().endSec
             val (gS0, gS1) = frameSpanIndices(frameTimes, gStart, gEnd, tCount)
             val rep = group.first()
-            val repEffIpa = if (rep.isSil) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(rep.ipa))
+            val repEffIpaOrig = if (rep.isSil) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(rep.ipa))
             groupBounds[rep.groupIdx] = gS0 to gS1
             val gSpan = max(1, gS1 - gS0)
             val isOnsetGroup = rep.sylIdx >= 0 && firstNonSilGroupBySyl[rep.sylIdx] == rep.groupIdx
@@ -2936,6 +3968,44 @@ class CoreSynthesisPipeline(
             pos4[gS0 * 4 + 2] = 1f
             pos4[(gS1 - 1) * 4 + 3] = 1f
 
+            var p3GroupInfo: Phase3VowelJob? = null
+            var p3ConsGroupInfo: Phase3ConsAtrRtrJob? = null
+            val p3ConsClSpans = ArrayList<Pair<Int, Int>>()
+            val p3ConsRelSpans = ArrayList<Pair<Int, Int>>()
+            var vaGroupInfo: IpaPhonetics32.VoicedAspirationInfo? = null
+            val vaClSpans = ArrayList<Pair<Int, Int>>()
+            val vaRelSpans = ArrayList<Pair<Int, Int>>()
+            val vaAspSpans = ArrayList<Pair<Int, Int>>()
+            var apKind: String? = null
+            val apRelSpans = ArrayList<Pair<Int, Int>>()
+            val apAspSpans = ArrayList<Pair<Int, Int>>()
+            val p2RaOovEntries = ArrayList<P2RaOovEntry>()
+            var repEffIpa = repEffIpaOrig
+            if (!rep.isSil) {
+                val repLk = IpaPhonetics32.canonicalizeIpaLookup(rep.ipa)
+                vaGroupInfo = IpaPhonetics32.classifyVoicedAspiration(repLk)
+                val repCanonAp = IpaPhonetics32.canonicalizeAffricateIpa(repLk)
+                if (repCanonAp in setOf("tɕ", "tɕʰ", "ɕ")) {
+                    apKind = repCanonAp
+                }
+            }
+            if (!rep.isSil && M33Phase3DiacriticRules.ENABLE_M33_VOWEL_DIACRITIC_DELTA) {
+                if (group.size == 1 && !rep.isClosure) {
+                    val candP3 = M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob(repEffIpa, isExactCanonical)
+                    if (candP3 != null) {
+                        p3GroupInfo = candP3
+                        repEffIpa = candP3.modelSym
+                    }
+                }
+                if (p3GroupInfo == null) {
+                    val candC3 = M33Phase3DiacriticRules.resolvePhase3ConsAtrRtrJob(repEffIpa, isExactCanonical)
+                    if (candC3 != null) {
+                        p3ConsGroupInfo = candC3
+                        repEffIpa = candC3.modelSym
+                    }
+                }
+            }
+
             val feat32 = if (!rep.isSil) IpaPhonetics32.ipaToPhonFeatures32(repEffIpa) else FloatArray(32)
             if (!rep.isSil) {
                 for (idx in gS0 until gS1) {
@@ -2943,6 +4013,17 @@ class CoreSynthesisPipeline(
                 }
             }
             val gVoiced = !rep.isSil && group.any { it.isVoiced }
+            groupMetaList.add(
+                Phase3GroupMeta(
+                    singleSpan = group.size == 1,
+                    isSil = rep.isSil,
+                    isClosure = rep.isClosure,
+                    isVoiced = gVoiced,
+                    ipa = rep.ipa,
+                    s0 = gS0,
+                    s1 = gS1,
+                ),
+            )
             for (idx in gS0 until gS1) {
                 if (!rep.isSil) silenceMask50[idx] = false
                 if (!rep.isSil) zeroSil50[idx] = false
@@ -2951,7 +4032,7 @@ class CoreSynthesisPipeline(
             }
 
             if (!rep.isSil) {
-                val repNfd = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(repEffIpa))
+                val repNfd = IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(repEffIpaOrig))
                 val repIgnored = IpaPhonetics32.computeIgnoredDiacritics(repNfd)
                 val hasActiveTilde = repNfd.contains('\u0303') && '\u0303' !in repIgnored
                 val hasAnyNasalRel = repNfd.contains('ⁿ') && 'ⁿ' !in repIgnored && !repNfd.contains('\u031a')
@@ -2970,8 +4051,14 @@ class CoreSynthesisPipeline(
             var lastClEnd = gS0
             val hasSepRelAndAsp = group.any { it.isRelease } && group.any { it.isAspiration && !it.isRelease }
             for (seg in group) {
-                val effIpa = if (seg.isSil) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(seg.ipa))
-                val segNfd = if (seg.isSil) "sil" else IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpa))
+                val effIpaOrig = if (seg.isSil) "sil" else alignSinologicalAlveoloPalatal(IpaPhonetics32.canonicalizeIpaLookup(seg.ipa))
+                val effIpa = when {
+                    seg.isSil -> "sil"
+                    p3GroupInfo != null -> p3GroupInfo.modelSym
+                    p3ConsGroupInfo != null -> p3ConsGroupInfo.modelSym
+                    else -> effIpaOrig
+                }
+                val segNfd = if (seg.isSil) "sil" else IpaPhonetics32.nfd(IpaPhonetics32.canonicalizeAffricateIpa(effIpaOrig))
                 val segIgnored = if (seg.isSil) emptySet() else IpaPhonetics32.computeIgnoredDiacritics(segNfd)
                 val segHasTilde = segNfd.contains('\u0303') && '\u0303' !in segIgnored
                 val segHasNasalRel = segNfd.contains('ⁿ') && 'ⁿ' !in segIgnored && !segNfd.contains('\u031a')
@@ -3098,8 +4185,63 @@ class CoreSynthesisPipeline(
                             phase = roleName,
                         ),
                     )
+                    if (p3GroupInfo != null) {
+                        val leftIsSil = gIdx == 0 || phoneGroups[gIdx - 1].first().isSil
+                        val rightIsSil = (gIdx + 1 >= phoneGroups.size) || phoneGroups[gIdx + 1].first().isSil
+                        phase3VowelJobs.add(
+                            p3GroupInfo.copy(
+                                s0 = s0,
+                                s1 = s1,
+                                leftIsSil = leftIsSil,
+                                rightIsSil = rightIsSil,
+                            ),
+                        )
+                    } else if (p3ConsGroupInfo != null) {
+                        if (seg.isClosure) {
+                            p3ConsClSpans.add(s0 to s1)
+                        } else {
+                            p3ConsRelSpans.add(s0 to s1)
+                        }
+                    }
+                    if (vaGroupInfo != null) {
+                        when (roleName) {
+                            "closure" -> {
+                                vaClSpans.add(s0 to s1)
+                                if (vaGroupInfo.isVoicelessMurmur) {
+                                    for (idx in s0 until s1) {
+                                        segVoiced50[idx] = 0f
+                                        phase4[idx * 4 + 3] = 0f
+                                    }
+                                }
+                            }
+                            "aspiration" -> {
+                                vaAspSpans.add(s0 to s1)
+                                for (idx in s0 until s1) {
+                                    segVoiced50[idx] = 1f
+                                    phase4[idx * 4 + 3] = 1f
+                                }
+                            }
+                            "release", "normal" -> {
+                                vaRelSpans.add(s0 to s1)
+                                if (vaGroupInfo.isTrueVoiced || !hasSepRelAndAsp) {
+                                    for (idx in s0 until s1) {
+                                        segVoiced50[idx] = 1f
+                                        phase4[idx * 4 + 3] = 1f
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (apKind != null) {
+                        if (roleName == "aspiration") {
+                            apAspSpans.add(s0 to s1)
+                        } else if (roleName == "release" || roleName == "normal") {
+                            apRelSpans.add(s0 to s1)
+                        }
+                    }
                     appendSegmentArticulatoryPins(
                         effIpa = effIpa,
+                        effIpaOrig = effIpaOrig,
                         role = roleName,
                         isCl = seg.isClosure,
                         isRel = seg.isRelease,
@@ -3117,6 +4259,8 @@ class CoreSynthesisPipeline(
                         fvPostAspG50 = fvPostAspG50,
                         deferredPins = deferredPins,
                         deferredSrcPins = deferredSrcPins,
+                        p3VowelJob = p3GroupInfo,
+                        p2RaOovEntries = p2RaOovEntries,
                     )
 
                     // Onset nasal oral closure verification via Tract2Area-Proxy.onnx
@@ -3164,11 +4308,16 @@ class CoreSynthesisPipeline(
                         }
                     }
 
-                    if (!seg.isClosure && IpaPhonetics32.hasPhonationDiacritics(effIpa)) {
+                    if (!seg.isClosure && IpaPhonetics32.hasPhonationDiacritics(effIpaOrig)) {
                         val bellS = bellEnv(span, peak = 0.90f, edge = 0.25f)
-                        val srcPose = rawBase33.copyOfRange(s0 * 33 + 20, s0 * 33 + 33)
+                        val phonPoseN = if ((p3GroupInfo != null || p3ConsGroupInfo != null) && !IpaPhonetics32.hasPhonationDiacritics(effIpa)) {
+                            poseBank.lookupPoseNorm(effIpaOrig, isClosure = false)
+                        } else {
+                            rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33)
+                        }
+                        val srcPose = phonPoseN.copyOfRange(20, 33)
                         if (!seg.isVoiced && segNfd.contains('\u0348') && '\u0348' !in segIgnored && seg.isRelease) {
-                            val fPhys = M33Contract.denormalizeM33(rawBase33.copyOfRange(s0 * 33, s0 * 33 + 33))
+                            val fPhys = M33Contract.denormalizeM33(phonPoseN)
                             fPhys[20] = max(fPhys[20], 920f)
                             fPhys[21] = max(fPhys[21], 0.085f)
                             fPhys[22] = max(fPhys[22], 0.085f)
@@ -3187,7 +4336,7 @@ class CoreSynthesisPipeline(
                             for (c in 0 until 13) pin13[r * 13 + c] = bellS[r]
                         }
                         deferredSrcPins.add(DeferredSrcPin(s0, s1, src13, pin13))
-                        if (seg.isVoiced && IpaPhonetics32.hasActiveCreakyDiacritic(effIpa)) {
+                        if (seg.isVoiced && IpaPhonetics32.hasActiveCreakyDiacritic(effIpaOrig)) {
                             for (idx in s0 until s1) creakDiac50[idx] = true
                         }
                     }
@@ -3228,6 +4377,42 @@ class CoreSynthesisPipeline(
                         }
                     }
                 }
+            }
+
+            if (p3ConsGroupInfo != null && (p3ConsClSpans.isNotEmpty() || p3ConsRelSpans.isNotEmpty())) {
+                phase3ConsAtrRtrJobs.add(
+                    p3ConsGroupInfo.copy(
+                        groupIdx = gIdx,
+                        clSpans = p3ConsClSpans.toList(),
+                        relSpans = p3ConsRelSpans.toList(),
+                    ),
+                )
+            }
+            if (vaGroupInfo != null && (vaClSpans.isNotEmpty() || vaRelSpans.isNotEmpty() || vaAspSpans.isNotEmpty())) {
+                voicedAspJobs.add(
+                    VoicedAspJob(
+                        groupIdx = gIdx,
+                        clSpans = vaClSpans.toList(),
+                        relSpans = vaRelSpans.toList(),
+                        aspSpans = vaAspSpans.toList(),
+                        isTrueVoiced = vaGroupInfo.isTrueVoiced,
+                        isAffricate = vaGroupInfo.isAffricate,
+                        hasSepRelAndAsp = hasSepRelAndAsp,
+                    ),
+                )
+            }
+            if (apKind != null && (apRelSpans.isNotEmpty() || apAspSpans.isNotEmpty())) {
+                alveolopalatalJobs.add(
+                    AlveoloPalatalJob(
+                        kind = apKind,
+                        relSpans = apRelSpans.toList(),
+                        aspSpans = apAspSpans.toList(),
+                        hasSepRelAndAsp = hasSepRelAndAsp,
+                    ),
+                )
+            }
+            if (p2RaOovEntries.isNotEmpty()) {
+                mergeP2RaOovEntries(p2RaOovEntries, pf32, gS0, deferredPins)
             }
         }
 
@@ -3381,6 +4566,55 @@ class CoreSynthesisPipeline(
                 val nVal = m33NormOut[base + j].coerceIn(-1f, 1f)
                 physFlat[base + j] = 0.5f * (nVal + 1f) * (M33Contract.M33_MAX[j] - M33Contract.M33_MIN[j]) + M33Contract.M33_MIN[j]
             }
+        }
+        if (M33Phase3DiacriticRules.ENABLE_M33_VOWEL_DIACRITIC_DELTA &&
+            (phase3VowelJobs.isNotEmpty() || phase3ConsAtrRtrJobs.isNotEmpty())
+        ) {
+            applyPhase3DiacriticJobs50hz(
+                m33PhysFlat = physFlat,
+                n50 = tCount,
+                tract2AreaFile = tract2AreaFile,
+                phase3VowelJobs = phase3VowelJobs,
+                phase3ConsAtrRtrJobs = phase3ConsAtrRtrJobs,
+                groupMetaList = groupMetaList,
+                rawF0_50 = f0Hz,
+                voicedIn50 = voicedIn,
+                voqsS14Mask50 = null,
+                voLockedAll50 = null,
+                prLockedAll50 = null,
+                phase3LhBase50 = null,
+                phase3LhDelta50 = null,
+                isTailBlocked = { _, _ -> false },
+            )
+        }
+        if (voicedAspJobs.isNotEmpty()) {
+            applyVoicedAspJobs50hz(
+                m33PhysFlat = physFlat,
+                n50 = tCount,
+                voicedAspJobs = voicedAspJobs,
+                groupMetaList = groupMetaList,
+                voLockedAll50 = null,
+                prLockedAll50 = null,
+                refOrAnchor50 = null,
+                lhActive50 = null,
+                voqsS14Mask50 = null,
+                phase3LhBase50 = null,
+                phase3LhDelta50 = null,
+                allowF0Dip = true,
+                voicedAspF0St50 = voicedAspF0St50,
+            )
+        }
+        if (alveolopalatalJobs.isNotEmpty()) {
+            applyAlveoloPalatalAspFloor50hz(
+                m33PhysFlat = physFlat,
+                n50 = tCount,
+                alveolopalatalJobs = alveolopalatalJobs,
+                voLockedAll50 = null,
+                refOrAnchor50 = null,
+            )
+        }
+        for (t in 0 until tCount) {
+            val base = t * 33
             if (unvDynPrCap50[t]) {
                 physFlat[base + 20] = min(physFlat[base + 20], 890f)
             }
@@ -3401,6 +4635,12 @@ class CoreSynthesisPipeline(
         enforceReleaseModes50hz(physFlat, directSpans50, frameTimes, tCount)
         var f0Final = f0Hz.copyOf()
         var voicedFinal = voicedIn.copyOf()
+        for (t in 0 until tCount) {
+            if (!zeroSil50[t] && voicedFinal[t] > 0.25f && abs(voicedAspF0St50[t]) > 1e-4f) {
+                f0Final[t] = (f0Final[t] * 2.0.pow(voicedAspF0St50[t].toDouble() / 12.0).toFloat())
+                    .coerceIn(50f, 3200f)
+            }
+        }
 
         val size200 = tCount * 4
         val pr200Out = FloatArray(size200) { k -> physFlat[(k / 4).coerceIn(0, tCount - 1) * 33 + 20] }
@@ -3587,6 +4827,27 @@ class CoreSynthesisPipeline(
             }
         }
         return minArea
+    }
+
+    private suspend fun predictAreaBatch6(
+        tract2AreaFile: File,
+        poses20Flat: FloatArray,
+        frameCount: Int,
+    ): FloatArray {
+        if (frameCount <= 0) return FloatArray(0)
+        var outAreas = FloatArray(frameCount * 6)
+        sessionManager.withSession(tract2AreaFile, intraOpThreads = 1) { env, sess ->
+            val inT = OnnxTensor.createTensor(env, FloatBuffer.wrap(poses20Flat), longArrayOf(1, frameCount.toLong(), 20))
+            try {
+                sess.run(mapOf("tract20_norm" to inT)).use { res ->
+                    val arr = readFloatTensor(res, "area_cm2")
+                    outAreas = FloatArray(frameCount * 6) { idx -> arr.getOrElse(idx) { 0f } }
+                }
+            } finally {
+                inT.close()
+            }
+        }
+        return outAreas
     }
 
     private suspend fun predictAreaZone(tract2AreaFile: File, pose20Norm: FloatArray, zone: Int): Float =
@@ -3779,7 +5040,18 @@ class CoreSynthesisPipeline(
             tSliceStart = max(0, firstActive - TimbreAnchorSupport.SILENCE_TRIM_PAD_FRAMES)
             tSliceEnd = min(tPad, lastActive + 1 + TimbreAnchorSupport.SILENCE_TRIM_PAD_FRAMES)
             val sliceLen = tSliceEnd - tSliceStart
-            ancLen = anchorPack.frames
+            var lastAncActive = -1
+            for (t in 0 until anchorPack.frames) {
+                val active = (anchorPack.m33NormFlat[t * 33 + 20] > TimbreAnchorSupport.M33_NORM_PR_SIL_THRESH) ||
+                    (anchorPack.voiced[t] > 0.05f) ||
+                    (anchorPack.m33NormFlat[t * 33 + 30] > TimbreAnchorSupport.M33_NORM_ASPG_SIL_THRESH)
+                if (active) lastAncActive = t
+            }
+            ancLen = if (lastAncActive >= 0) {
+                min(anchorPack.frames, lastAncActive + 1 + TimbreAnchorSupport.MAX_TRAIL_SIL_FRAMES)
+            } else {
+                anchorPack.frames
+            }
             tRun = ancLen + sliceLen
             m33Run = FloatArray(tRun * 33)
             System.arraycopy(anchorPack.m33NormFlat, 0, m33Run, 0, ancLen * 33)
@@ -3882,7 +5154,7 @@ class CoreSynthesisPipeline(
                 params = nsfParams,
             )
         } else {
-            val pNorm = NativeDspBridge.buildHighF0ModalProbe(m33Run, f0Run, vRun)
+            val pNorm = NativeDspBridge.buildHighF0ModalProbe(m33Run, f0Run, vRun, nsfParams)
             val pF0 = FloatArray(tRun) { 240.0f }
             val pPre = NativeDspBridge.synthesizeV5Pre(pNorm, pF0, vRun, nsfParams, DEFAULT_VOCODER_SEED, wideband = false)
             val (pLm, pNlm) = runVocoderProbeBoth(tract2VoxFile, pNorm, pF0, vRun, spkEmb, pPre.excLogMag, tRun, pPre.frames)
@@ -5123,7 +6395,13 @@ class CoreSynthesisPipeline(
                 }
                 return true
             }
-            return nxtIdx >= spans.size || spans[nxtIdx].phase == "silence" || spans[nxtIdx].ipa == "sil"
+            // `normal` role (e.g. TextGrid or multi-syllable token without stop subphases):
+            // treat pre-pause, utterance-final, and pre-consonantal post-vocalic `ʔ` (`Vʔ#`, `VʔC`)
+            // as unreleased coda, while keeping intervocalic `normal` `VʔV` released.
+            if (nxtIdx >= spans.size || spans[nxtIdx].phase == "silence" || spans[nxtIdx].ipa == "sil") return true
+            val (nxtBase, _) = IpaPhonetics32.validateIpaDiacriticsBase(spans[nxtIdx].ipa)
+            val nxtInfo = IpaPhonetics32.classifyIpaForDiacritics(nxtBase)
+            return nxtInfo.kind != "vowel"
         }
 
         internal fun computeCodaGlottalMask50hz(
@@ -5547,6 +6825,42 @@ internal object ProsodyLogicHelpers {
         else -> LANG_IPA
     }
 
+    private val KO_AP_HIGH_INITIAL_INDICES = setOf(1, 4, 8, 9, 10, 13, 14, 15, 16, 17, 18) // ㄲ ㄸ ㅃ ㅅ ㅆ ㅉ ㅊ ㅋ ㅌ ㅍ ㅎ
+    private val KO_AP_HIGH_IPA_RE = Regex("^(?:p\u0348|t\u0348|k\u0348|s\u0348|ɕ\u0348|tɕ\u0348|pʰ|tʰ|kʰ|tɕʰ|s|ɕ|h|ç|ɦ)")
+    private const val TONE_GEN_H = 13
+    private const val TONE_GEN_M = 14
+    private const val TONE_GEN_L = 15
+
+    fun isKoApHighOnset(text: String, phones: List<String>): Boolean {
+        for (ch in text.trim()) {
+            val code = ch.code - 0xAC00
+            if (code in 0..11171) {
+                return (code / 588) in KO_AP_HIGH_INITIAL_INDICES
+            }
+        }
+        val firstPhone = phones.firstOrNull()?.trim().orEmpty()
+        return firstPhone.isNotEmpty() && KO_AP_HIGH_IPA_RE.containsMatchIn(firstPhone)
+    }
+
+    fun assignKoApThlhIds(nSyls: Int, initHigh: Boolean): IntArray {
+        if (nSyls <= 0) return IntArray(0)
+        val t0 = if (initHigh) TONE_GEN_H else TONE_GEN_L
+        return when (nSyls) {
+            1 -> intArrayOf(t0)
+            2 -> intArrayOf(t0, TONE_GEN_H)
+            3 -> if (initHigh) intArrayOf(TONE_GEN_H, TONE_GEN_L, TONE_GEN_H) else intArrayOf(TONE_GEN_L, TONE_GEN_H, TONE_GEN_H)
+            4 -> intArrayOf(t0, TONE_GEN_H, TONE_GEN_L, TONE_GEN_H)
+            else -> IntArray(nSyls) { i ->
+                when (i) {
+                    0 -> t0
+                    1 -> TONE_GEN_H
+                    nSyls - 1 -> TONE_GEN_H
+                    else -> TONE_GEN_L
+                }
+            }
+        }
+    }
+
     fun mapToneToId(tone: String, langHint: String, maxToneId: Int = 15): Int {
         val raw = buildString(tone.length) {
             for (ch in tone.trim()) {
@@ -5581,6 +6895,14 @@ internal object ProsodyLogicHelpers {
                 else -> 10
             }
             return if (tid <= maxToneId) tid else 0
+        }
+        if (l in setOf("ko", "ipa", "ar", "fa")) {
+            when {
+                raw in setOf("H", "h", "高", "↗") || low == "high" -> return if (TONE_GEN_H <= maxToneId) TONE_GEN_H else 0
+                raw in setOf("M", "m", "中") || low == "mid" -> return if (TONE_GEN_M <= maxToneId) TONE_GEN_M else 0
+                raw in setOf("L", "l", "低", "↘") || low == "low" -> return if (TONE_GEN_L <= maxToneId) TONE_GEN_L else 0
+            }
+            if (l == "ko") return 0
         }
         val digits = raw.filter { it in "012345" }
         if (digits.isEmpty()) return 0

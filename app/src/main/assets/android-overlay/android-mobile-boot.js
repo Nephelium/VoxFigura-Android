@@ -465,23 +465,634 @@
       defineNonEnum(G.Path2D.prototype, 'roundRect', roundRectImpl);
     }
 
-    // 8. Lightweight AudioContext constructor fallback when { sampleRate } fails on legacy ROM/WebView
+    // 8. Android WebView AudioContext resilience:
+    //    (a) Avoid forcing >=44.1 kHz { sampleRate } onto non-matching Android HAL/Bluetooth sinks
+    //        (which on MIUI/HyperOS/EMUI/ColorOS/OriginOS WebView can silently succeed with
+    //        state === 'running' while currentTime freezes at 0.000 and produces zero sound).
+    //    (b) Preserve exact RIFF/WAVE PCM sample rates in decodeAudioData when hardware rate differs
+    //        (e.g. 48 kHz synthesized WAV on a 44.1 kHz sink) so timeline sample counts stay exact.
+    //    (c) Auto-resume suspended/interrupted live AudioContexts on user gesture & Activity resume.
+    //    (d) Watchdog-detect frozen WebAudio render clocks (~320 ms) and seamlessly fall back to
+    //        HTMLAudioElement (<audio> -> Android MediaPlayer, matching IPA Chart playback) with a
+    //        synchronized virtual clock so playhead & vocal-tract animation stay in lockstep.
     var NativeAudioContext = G.AudioContext || G.webkitAudioContext;
     if (typeof NativeAudioContext === 'function' && !NativeAudioContext.__vfAudioCtxWrapped) {
-      var WrappedAudioContext = function AudioContext(options) {
-        if (arguments.length === 0 || options === undefined) {
-          return new NativeAudioContext();
-        }
-        try {
-          return new NativeAudioContext(options);
-        } catch (err) {
-          var hasSampleRate = Boolean(options && typeof options === 'object' && 'sampleRate' in options);
-          var errName = err && err.name ? String(err.name) : '';
-          if (hasSampleRate && (errName === 'NotSupportedError' || errName === 'TypeError' || err instanceof TypeError)) {
-            return new NativeAudioContext();
+      var BaseAudioCtxProto = (typeof G.BaseAudioContext === 'function' && G.BaseAudioContext.prototype)
+        ? G.BaseAudioContext.prototype
+        : NativeAudioContext.prototype;
+      var nativeCurrentTimeDesc = null;
+      try {
+        nativeCurrentTimeDesc = Object.getOwnPropertyDescriptor(BaseAudioCtxProto, 'currentTime')
+          || Object.getOwnPropertyDescriptor(NativeAudioContext.prototype, 'currentTime');
+      } catch (_ctErr) {}
+      var nativeCurrentTimeGetter = nativeCurrentTimeDesc && typeof nativeCurrentTimeDesc.get === 'function'
+        ? nativeCurrentTimeDesc.get
+        : null;
+      var nativeDecodeAudioData = typeof BaseAudioCtxProto.decodeAudioData === 'function'
+        ? BaseAudioCtxProto.decodeAudioData
+        : NativeAudioContext.prototype.decodeAudioData;
+      var nativeClose = typeof NativeAudioContext.prototype.close === 'function'
+        ? NativeAudioContext.prototype.close
+        : null;
+
+      var liveAudioContexts = [];
+      function registerLiveAudioContext(ctx) {
+        if (liveAudioContexts.indexOf(ctx) === -1) liveAudioContexts.push(ctx);
+      }
+      function unregisterLiveAudioContext(ctx) {
+        var idx = liveAudioContexts.indexOf(ctx);
+        if (idx !== -1) liveAudioContexts.splice(idx, 1);
+      }
+      function resumeAllLiveAudioContexts() {
+        for (var i = liveAudioContexts.length - 1; i >= 0; i--) {
+          var c = liveAudioContexts[i];
+          if (!c || c.state === 'closed') {
+            liveAudioContexts.splice(i, 1);
+            continue;
           }
-          throw err;
+          if (c.state === 'suspended' || c.state === 'interrupted') {
+            try {
+              var p = c.resume();
+              if (p && typeof p.catch === 'function') p.catch(function () {});
+            } catch (_re) {}
+          }
         }
+      }
+      G.__VF_ON_ANDROID_RESUME__ = resumeAllLiveAudioContexts;
+      if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+        var gestureEvents = ['pointerdown', 'touchstart', 'click', 'keydown'];
+        for (var ge = 0; ge < gestureEvents.length; ge++) {
+          document.addEventListener(gestureEvents[ge], resumeAllLiveAudioContexts, { capture: true, passive: true });
+        }
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') resumeAllLiveAudioContexts();
+        }, false);
+      }
+      if (typeof G.addEventListener === 'function') {
+        G.addEventListener('pageshow', resumeAllLiveAudioContexts, false);
+      }
+
+      function nowMs() {
+        return (G.performance && typeof G.performance.now === 'function') ? G.performance.now() : Date.now();
+      }
+
+      function softLimitSample(s) {
+        var a = Math.abs(s);
+        if (a <= 0.8) return s;
+        var sign = s < 0 ? -1 : 1;
+        var t = (a - 0.8) / 0.18;
+        var e2 = Math.exp(2 * Math.min(20, t));
+        var th = (e2 - 1) / (e2 + 1);
+        return sign * (0.8 + 0.18 * th);
+      }
+
+      function tryDecodePcmWavAtNativeRate(ctx, arrayBuf) {
+        if (!arrayBuf || !(arrayBuf instanceof ArrayBuffer) || arrayBuf.byteLength < 44) return null;
+        var view = new DataView(arrayBuf);
+        if (
+          view.getUint32(0, false) !== 0x52494646 || // 'RIFF'
+          view.getUint32(8, false) !== 0x57415645    // 'WAVE'
+        ) {
+          return null;
+        }
+        var offset = 12;
+        var audioFormat = 0;
+        var numChannels = 0;
+        var sampleRate = 0;
+        var bitsPerSample = 0;
+        var dataOffset = -1;
+        var dataBytes = 0;
+        while (offset + 8 <= arrayBuf.byteLength) {
+          var chunkId = view.getUint32(offset, false);
+          var chunkSize = view.getUint32(offset + 4, true);
+          var payloadStart = offset + 8;
+          if (payloadStart + chunkSize > arrayBuf.byteLength) {
+            chunkSize = Math.max(0, arrayBuf.byteLength - payloadStart);
+          }
+          if (chunkId === 0x666d7420 && chunkSize >= 16) { // 'fmt '
+            audioFormat = view.getUint16(payloadStart, true);
+            numChannels = view.getUint16(payloadStart + 2, true);
+            sampleRate = view.getUint32(payloadStart + 4, true);
+            bitsPerSample = view.getUint16(payloadStart + 14, true);
+            if (audioFormat === 0xFFFE && chunkSize >= 40) { // WAVE_FORMAT_EXTENSIBLE
+              audioFormat = view.getUint16(payloadStart + 24, true);
+            }
+          } else if (chunkId === 0x64617461) { // 'data'
+            dataOffset = payloadStart;
+            dataBytes = chunkSize;
+            break;
+          }
+          offset = payloadStart + chunkSize + (chunkSize & 1);
+        }
+        if (
+          dataOffset < 0 ||
+          numChannels < 1 || numChannels > 8 ||
+          sampleRate < 8000 || sampleRate > 192000 ||
+          sampleRate === ctx.sampleRate
+        ) {
+          return null;
+        }
+        var bytesPerSample = bitsPerSample >> 3;
+        var isPcm = audioFormat === 1 && (bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32);
+        var isFloat = audioFormat === 3 && bitsPerSample === 32;
+        if (!isPcm && !isFloat) return null;
+        var frameStride = bytesPerSample * numChannels;
+        if (frameStride <= 0) return null;
+        var frameCount = Math.floor(dataBytes / frameStride);
+        if (frameCount <= 0) return null;
+        var outBuf;
+        try {
+          outBuf = ctx.createBuffer(numChannels, frameCount, sampleRate);
+        } catch (_cbErr) {
+          return null;
+        }
+        var channels = [];
+        for (var ch = 0; ch < numChannels; ch++) channels.push(outBuf.getChannelData(ch));
+        var pos = dataOffset;
+        if (isPcm && bitsPerSample === 16) {
+          for (var f16 = 0; f16 < frameCount; f16++) {
+            for (var c16 = 0; c16 < numChannels; c16++) {
+              channels[c16][f16] = view.getInt16(pos, true) / 32768;
+              pos += 2;
+            }
+          }
+        } else if (isFloat) {
+          for (var ff = 0; ff < frameCount; ff++) {
+            for (var cf = 0; cf < numChannels; cf++) {
+              var fv = view.getFloat32(pos, true);
+              channels[cf][ff] = Number.isFinite(fv) ? fv : 0;
+              pos += 4;
+            }
+          }
+        } else if (isPcm && bitsPerSample === 24) {
+          for (var f24 = 0; f24 < frameCount; f24++) {
+            for (var c24 = 0; c24 < numChannels; c24++) {
+              var b0 = view.getUint8(pos);
+              var b1 = view.getUint8(pos + 1);
+              var b2 = view.getInt8(pos + 2);
+              channels[c24][f24] = (b0 | (b1 << 8) | (b2 << 16)) / 8388608;
+              pos += 3;
+            }
+          }
+        } else if (isPcm && bitsPerSample === 32) {
+          for (var f32 = 0; f32 < frameCount; f32++) {
+            for (var c32 = 0; c32 < numChannels; c32++) {
+              channels[c32][f32] = view.getInt32(pos, true) / 2147483648;
+              pos += 4;
+            }
+          }
+        } else if (isPcm && bitsPerSample === 8) {
+          for (var f8 = 0; f8 < frameCount; f8++) {
+            for (var c8 = 0; c8 < numChannels; c8++) {
+              channels[c8][f8] = (view.getUint8(pos) - 128) / 128;
+              pos += 1;
+            }
+          }
+        }
+        return outBuf;
+      }
+
+      function encodeAudioBufferSliceToWavBlob(audioBuffer, offsetSec, durationSec, linearGain) {
+        var sr = Math.max(8000, Math.round(audioBuffer.sampleRate || 48000));
+        var nCh = Math.max(1, Math.min(2, audioBuffer.numberOfChannels || 1));
+        var totalFrames = audioBuffer.length || 0;
+        var startFrame = Math.max(0, Math.min(totalFrames, Math.floor((offsetSec || 0) * sr)));
+        var endFrame = (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0)
+          ? Math.max(startFrame, Math.min(totalFrames, startFrame + Math.round(durationSec * sr)))
+          : totalFrames;
+        var numFrames = Math.max(1, endFrame - startFrame);
+        var dataBytes = numFrames * nCh * 2;
+        var wavBuf = new ArrayBuffer(44 + dataBytes);
+        var dv = new DataView(wavBuf);
+        dv.setUint32(0, 0x52494646, false); // RIFF
+        dv.setUint32(4, 36 + dataBytes, true);
+        dv.setUint32(8, 0x57415645, false); // WAVE
+        dv.setUint32(12, 0x666d7420, false); // fmt 
+        dv.setUint32(16, 16, true);
+        dv.setUint16(20, 1, true); // PCM
+        dv.setUint16(22, nCh, true);
+        dv.setUint32(24, sr, true);
+        dv.setUint32(28, sr * nCh * 2, true);
+        dv.setUint16(32, nCh * 2, true);
+        dv.setUint16(34, 16, true);
+        dv.setUint32(36, 0x64617461, false); // data
+        dv.setUint32(40, dataBytes, true);
+
+        var chData = [];
+        for (var c = 0; c < nCh; c++) chData.push(audioBuffer.getChannelData(c));
+        var applyGain = (typeof linearGain === 'number' && Number.isFinite(linearGain) && linearGain > 1.001)
+          ? Math.min(4.0, linearGain)
+          : 1.0;
+        var outPos = 44;
+        for (var i = 0; i < numFrames; i++) {
+          var idx = startFrame + i;
+          for (var ch = 0; ch < nCh; ch++) {
+            var s = idx < totalFrames ? chData[ch][idx] : 0;
+            if (!Number.isFinite(s)) s = 0;
+            if (applyGain > 1.001) s = softLimitSample(s * applyGain);
+            if (s > 1) s = 1;
+            else if (s < -1) s = -1;
+            dv.setInt16(outPos, s < 0 ? Math.round(s * 32768) : Math.round(s * 32767), true);
+            outPos += 2;
+          }
+        }
+        return new Blob([wavBuf], { type: 'audio/wav' });
+      }
+
+      // Lightweight AudioNode.connect/disconnect & AudioParam ramp tracking for gain estimation
+      // and MediaStreamAudioDestinationNode exclusion on live Android AudioContexts.
+      var AudioNodeProto = typeof G.AudioNode === 'function' ? G.AudioNode.prototype : null;
+      if (AudioNodeProto && !AudioNodeProto.__vfAudioConnectWrapped) {
+        var origConnect = AudioNodeProto.connect;
+        var origDisconnect = AudioNodeProto.disconnect;
+        AudioNodeProto.connect = function connect(dest) {
+          try {
+            if (this && this.context && this.context.__vfState && dest && typeof dest === 'object') {
+              if (!this.__vfTargets) this.__vfTargets = [];
+              if (this.__vfTargets.indexOf(dest) === -1) this.__vfTargets.push(dest);
+            }
+          } catch (_cErr) {}
+          return origConnect.apply(this, arguments);
+        };
+        AudioNodeProto.disconnect = function disconnect() {
+          try {
+            if (this && this.__vfTargets) this.__vfTargets = [];
+          } catch (_dErr) {}
+          return origDisconnect.apply(this, arguments);
+        };
+        AudioNodeProto.__vfAudioConnectWrapped = true;
+      }
+
+      var AudioParamProto = typeof G.AudioParam === 'function' ? G.AudioParam.prototype : null;
+      if (AudioParamProto && !AudioParamProto.__vfAudioParamWrapped) {
+        var origSetVal = AudioParamProto.setValueAtTime;
+        var origLinRamp = AudioParamProto.linearRampToValueAtTime;
+        if (typeof origSetVal === 'function') {
+          AudioParamProto.setValueAtTime = function setValueAtTime(val, t) {
+            if (typeof val === 'number' && Number.isFinite(val) && val > 0.01) this.__vfTargetGain = val;
+            return origSetVal.apply(this, arguments);
+          };
+        }
+        if (typeof origLinRamp === 'function') {
+          AudioParamProto.linearRampToValueAtTime = function linearRampToValueAtTime(val, t) {
+            if (typeof val === 'number' && Number.isFinite(val) && val > 0.01) this.__vfTargetGain = val;
+            return origLinRamp.apply(this, arguments);
+          };
+        }
+        AudioParamProto.__vfAudioParamWrapped = true;
+      }
+
+      function inspectPlaybackGraph(srcNode, ctx) {
+        var visited = [];
+        var queue = [srcNode];
+        var gainProd = 1.0;
+        var reachesDestination = false;
+        var reachesMediaStream = false;
+        var steps = 0;
+        while (queue.length > 0 && steps < 24) {
+          steps++;
+          var cur = queue.shift();
+          if (!cur || visited.indexOf(cur) !== -1) continue;
+          visited.push(cur);
+          if (cur === ctx.destination) {
+            reachesDestination = true;
+            continue;
+          }
+          if (
+            typeof G.MediaStreamAudioDestinationNode === 'function' &&
+            cur instanceof G.MediaStreamAudioDestinationNode
+          ) {
+            reachesMediaStream = true;
+            continue;
+          }
+          if (cur !== srcNode && cur.gain && typeof cur.gain.value === 'number') {
+            var gv = cur.gain.value;
+            if (gv <= 0.001 && typeof cur.gain.__vfTargetGain === 'number' && cur.gain.__vfTargetGain > 0.01) {
+              gv = cur.gain.__vfTargetGain;
+            }
+            if (Number.isFinite(gv) && gv >= 0) gainProd *= Math.min(4.0, gv);
+          }
+          var nexts = cur.__vfTargets;
+          if (nexts && nexts.length) {
+            for (var k = 0; k < nexts.length; k++) queue.push(nexts[k]);
+          }
+        }
+        return {
+          gain: Math.max(0, Math.min(4.0, gainProd)),
+          reachesDestination: reachesDestination,
+          reachesMediaStream: reachesMediaStream
+        };
+      }
+
+      function activateVirtualClock(ctx, state, anchorReal) {
+        if (state.stalled) return;
+        state.stalled = true;
+        state.virtualAnchorReal = Number.isFinite(anchorReal) ? anchorReal : 0;
+        state.virtualAnchorPerfMs = nowMs();
+        try {
+          Object.defineProperty(ctx, 'currentTime', {
+            configurable: true,
+            enumerable: true,
+            get: function () {
+              if (ctx.state === 'closed') return state.virtualAnchorReal;
+              return state.virtualAnchorReal + Math.max(0, (nowMs() - state.virtualAnchorPerfMs) / 1000);
+            }
+          });
+        } catch (_defErr) {}
+      }
+
+      var BufSrcProto = typeof G.AudioBufferSourceNode === 'function'
+        ? G.AudioBufferSourceNode.prototype
+        : null;
+      if (BufSrcProto && !BufSrcProto.__vfAndroidFallbackWrapped) {
+        var origBufStart = BufSrcProto.start;
+        var origBufStop = BufSrcProto.stop;
+
+        function cleanupSourceFallback(src) {
+          if (src.__vfWatchdogTimer) {
+            clearTimeout(src.__vfWatchdogTimer);
+            src.__vfWatchdogTimer = 0;
+          }
+          if (src.__vfDelayTimer) {
+            clearTimeout(src.__vfDelayTimer);
+            src.__vfDelayTimer = 0;
+          }
+          if (src.__vfHtmlAudio) {
+            var a = src.__vfHtmlAudio;
+            src.__vfHtmlAudio = null;
+            try {
+              a.onended = null;
+              a.onerror = null;
+              a.pause();
+              a.removeAttribute('src');
+              a.load();
+            } catch (_ae) {}
+          }
+          if (src.__vfBlobUrl) {
+            var u = src.__vfBlobUrl;
+            src.__vfBlobUrl = null;
+            try { URL.revokeObjectURL(u); } catch (_ue) {}
+          }
+        }
+
+        function fireSourceEndedOnce(src) {
+          if (src.__vfEnded || src.__vfStopped) return;
+          src.__vfEnded = true;
+          cleanupSourceFallback(src);
+          var handler = src.__vfFallbackActive ? src.__vfFallbackOnEnded : src.onended;
+          if (typeof handler === 'function') {
+            try {
+              handler.call(src, { type: 'ended', target: src, currentTarget: src });
+            } catch (_he) {}
+          }
+        }
+
+        function detachNativeOnEnded(src) {
+          if (src.__vfFallbackActive) return;
+          var existing = null;
+          try { existing = src.onended; } catch (_oe) {}
+          src.__vfFallbackOnEnded = typeof existing === 'function' ? existing : null;
+          src.__vfFallbackActive = true;
+          try { src.onended = null; } catch (_oe2) {}
+          try {
+            Object.defineProperty(src, 'onended', {
+              configurable: true,
+              enumerable: true,
+              get: function () { return src.__vfFallbackOnEnded; },
+              set: function (fn) { src.__vfFallbackOnEnded = typeof fn === 'function' ? fn : null; }
+            });
+          } catch (_oe3) {}
+        }
+
+        function startHtmlAudioFallback(src, ctx, state, delaySec, offsetSec, durationSec) {
+          if (src.__vfStopped || src.__vfEnded || !src.buffer) return;
+          var graph = inspectPlaybackGraph(src, ctx);
+          if (graph.reachesMediaStream && !graph.reachesDestination) return;
+          var linearGain = graph.gain;
+          detachNativeOnEnded(src);
+          // Silence the stalled native node so it cannot double-play if the audio thread wakes later.
+          if (src.__vfNativeStarted) {
+            src.__vfNativeStarted = false;
+            try { src.disconnect(); } catch (_sd) {}
+            try { origBufStop.call(src, 0); } catch (_ss) {}
+          }
+          var blob;
+          try {
+            blob = encodeAudioBufferSliceToWavBlob(src.buffer, offsetSec, durationSec, linearGain);
+          } catch (_encErr) {
+            fireSourceEndedOnce(src);
+            return;
+          }
+          var blobUrl;
+          try {
+            blobUrl = URL.createObjectURL(blob);
+          } catch (_urlErr) {
+            fireSourceEndedOnce(src);
+            return;
+          }
+          src.__vfBlobUrl = blobUrl;
+          var launch = function () {
+            src.__vfDelayTimer = 0;
+            if (src.__vfStopped || src.__vfEnded) {
+              cleanupSourceFallback(src);
+              return;
+            }
+            var audioEl = new Audio(blobUrl);
+            src.__vfHtmlAudio = audioEl;
+            audioEl.preload = 'auto';
+            audioEl.loop = Boolean(src.loop);
+            try {
+              var rate = src.playbackRate && typeof src.playbackRate.value === 'number'
+                ? src.playbackRate.value : 1.0;
+              audioEl.playbackRate = Math.max(0.25, Math.min(4.0, Number.isFinite(rate) ? rate : 1.0));
+            } catch (_prErr) {}
+            try {
+              audioEl.volume = linearGain > 1.001 ? 1.0 : Math.max(0, Math.min(1, linearGain));
+            } catch (_volErr) {}
+            audioEl.onended = function () {
+              if (!audioEl.loop) fireSourceEndedOnce(src);
+            };
+            audioEl.onerror = function () {
+              fireSourceEndedOnce(src);
+            };
+            try {
+              var playPromise = audioEl.play();
+              if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(function () {
+                  fireSourceEndedOnce(src);
+                });
+              }
+            } catch (_playErr) {
+              fireSourceEndedOnce(src);
+            }
+          };
+          if (delaySec > 0.012) {
+            src.__vfDelayTimer = setTimeout(launch, Math.round(delaySec * 1000));
+          } else {
+            launch();
+          }
+        }
+
+        BufSrcProto.start = function start(when, offset, duration) {
+          var ctx = this && this.context;
+          var state = ctx && ctx.__vfState;
+          if (!state || !this.buffer || typeof Audio !== 'function' || typeof URL === 'undefined' || !URL.createObjectURL) {
+            return origBufStart.apply(this, arguments);
+          }
+          var graph = inspectPlaybackGraph(this, ctx);
+          if (graph.reachesMediaStream && !graph.reachesDestination) {
+            return origBufStart.apply(this, arguments);
+          }
+          var self = this;
+          var reqWhen = (typeof when === 'number' && Number.isFinite(when)) ? when : 0;
+          var reqOffset = (typeof offset === 'number' && Number.isFinite(offset) && offset > 0) ? offset : 0;
+          var reqDuration = (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) ? duration : undefined;
+          self.__vfStopped = false;
+          self.__vfEnded = false;
+
+          if (state.stalled) {
+            var nowVirt = ctx.currentTime;
+            var delayVirt = Math.max(0, reqWhen - nowVirt);
+            startHtmlAudioFallback(self, ctx, state, delayVirt, reqOffset, reqDuration);
+            return;
+          }
+
+          var startReal = state.readRealCurrentTime();
+          var delayReal = Math.max(0, reqWhen - startReal);
+          self.__vfNativeStarted = true;
+          if (typeof self.addEventListener === 'function') {
+            self.addEventListener('ended', function () {
+              if (!self.__vfFallbackActive) {
+                self.__vfEnded = true;
+                if (self.__vfWatchdogTimer) {
+                  clearTimeout(self.__vfWatchdogTimer);
+                  self.__vfWatchdogTimer = 0;
+                }
+              }
+            }, { once: true });
+          }
+          var ret = origBufStart.apply(self, arguments);
+          if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+            try {
+              var rp = ctx.resume();
+              if (rp && typeof rp.catch === 'function') rp.catch(function () {});
+            } catch (_rsErr) {}
+          }
+          var waitMs = Math.min(15000, Math.round(delayReal * 1000) + 320);
+          self.__vfWatchdogTimer = setTimeout(function () {
+            self.__vfWatchdogTimer = 0;
+            if (self.__vfStopped || self.__vfEnded) return;
+            var nowReal = state.readRealCurrentTime();
+            if (nowReal > startReal + 0.015) return; // Healthy native WebAudio clock
+            activateVirtualClock(ctx, state, startReal);
+            startHtmlAudioFallback(self, ctx, state, 0, reqOffset, reqDuration);
+          }, waitMs);
+          return ret;
+        };
+
+        BufSrcProto.stop = function stop() {
+          this.__vfStopped = true;
+          cleanupSourceFallback(this);
+          if (this.__vfFallbackActive && !this.__vfNativeStarted) {
+            return;
+          }
+          this.__vfNativeStarted = false;
+          return origBufStop.apply(this, arguments);
+        };
+        BufSrcProto.__vfAndroidFallbackWrapped = true;
+      }
+
+      function createAndroidAudioContext(options) {
+        var ctx;
+        if (arguments.length === 0 || options === undefined || options === null) {
+          ctx = new NativeAudioContext();
+        } else {
+          var reqSr = (typeof options === 'object' && 'sampleRate' in options) ? Number(options.sampleRate) : NaN;
+          // For playback contexts requesting >= 44.1 kHz (e.g. 48000 Hz), omit sampleRate so Android
+          // WebView opens the device's native HAL rate instead of silently stalling on 44.1 kHz / BT sinks.
+          var effectiveOpts = options;
+          if (typeof options === 'object' && Number.isFinite(reqSr) && reqSr >= 44100) {
+            var stripped = {};
+            var hasOther = false;
+            var oKeys = Object.keys(options);
+            for (var ok = 0; ok < oKeys.length; ok++) {
+              if (oKeys[ok] === 'sampleRate') continue;
+              stripped[oKeys[ok]] = options[oKeys[ok]];
+              hasOther = true;
+            }
+            effectiveOpts = hasOther ? stripped : undefined;
+          }
+          try {
+            ctx = effectiveOpts === undefined ? new NativeAudioContext() : new NativeAudioContext(effectiveOpts);
+          } catch (err) {
+            var hasSampleRate = Boolean(options && typeof options === 'object' && 'sampleRate' in options);
+            var errName = err && err.name ? String(err.name) : '';
+            if (hasSampleRate && (errName === 'NotSupportedError' || errName === 'TypeError' || err instanceof TypeError)) {
+              ctx = new NativeAudioContext();
+            } else {
+              throw err;
+            }
+          }
+        }
+
+        var ctxState = {
+          stalled: false,
+          virtualAnchorReal: 0,
+          virtualAnchorPerfMs: 0,
+          readRealCurrentTime: function () {
+            try {
+              if (nativeCurrentTimeGetter) {
+                var v = nativeCurrentTimeGetter.call(ctx);
+                if (typeof v === 'number' && Number.isFinite(v)) return v;
+              }
+              return Number(ctx.currentTime) || 0;
+            } catch (_gErr) {
+              return 0;
+            }
+          }
+        };
+        try {
+          Object.defineProperty(ctx, '__vfState', {
+            value: ctxState,
+            writable: true,
+            enumerable: false,
+            configurable: true
+          });
+        } catch (_stErr) {
+          ctx.__vfState = ctxState;
+        }
+
+        if (typeof nativeDecodeAudioData === 'function') {
+          ctx.decodeAudioData = function decodeAudioData(audioData, successCb, errorCb) {
+            var fastBuf = null;
+            try {
+              fastBuf = tryDecodePcmWavAtNativeRate(ctx, audioData);
+            } catch (_fwErr) {
+              fastBuf = null;
+            }
+            if (fastBuf) {
+              if (typeof successCb === 'function') {
+                setTimeout(function () { successCb(fastBuf); }, 0);
+              }
+              return Promise.resolve(fastBuf);
+            }
+            return nativeDecodeAudioData.apply(ctx, arguments);
+          };
+        }
+
+        if (typeof nativeClose === 'function') {
+          ctx.close = function close() {
+            unregisterLiveAudioContext(ctx);
+            return nativeClose.apply(ctx, arguments);
+          };
+        }
+
+        registerLiveAudioContext(ctx);
+        return ctx;
+      }
+
+      var WrappedAudioContext = function AudioContext(options) {
+        return createAndroidAudioContext.apply(null, arguments);
       };
       WrappedAudioContext.prototype = NativeAudioContext.prototype;
       if (typeof Object.setPrototypeOf === 'function') {
@@ -501,6 +1112,7 @@
       WrappedAudioContext.__vfAudioCtxWrapped = true;
       try {
         G.AudioContext = WrappedAudioContext;
+        if (typeof G.webkitAudioContext === 'function') G.webkitAudioContext = WrappedAudioContext;
       } catch (_e3) {}
     }
   })();

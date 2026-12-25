@@ -1,5 +1,6 @@
 package com.voxfigura.android.core.engine
 
+import com.voxfigura.android.core.domain.IpaPhonetics32
 import com.voxfigura.android.core.domain.M33Contract
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -7,6 +8,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -86,20 +89,20 @@ class VtlAndSynthesisHelpersTest {
     }
 
     @Test
-    fun `HighF0ModalGuard follows 330 to 390 Hz source ramp and 390 to 560 Hz bridged tract guard`() {
+    fun `HighF0ModalGuard follows 330 to 390 Hz source ramp and 330 to 420 Hz bridged tract guard`() {
         assertEquals(0.0f, HighF0ModalGuard.weight(200f), 1e-6f)
         assertEquals(0.0f, HighF0ModalGuard.weight(330f), 1e-6f)
         assertEquals(0.5f, HighF0ModalGuard.weight(360f), 1e-5f)
         assertEquals(1.0f, HighF0ModalGuard.weight(390f), 1e-6f)
         assertEquals(1.0f, HighF0ModalGuard.weight(520f), 1e-6f)
 
-        assertEquals(0.0f, HighF0ModalGuard.tractWeight(390f), 1e-6f)
-        assertEquals(0.5f, HighF0ModalGuard.tractWeight(475f), 1e-5f)
-        assertEquals(1.0f, HighF0ModalGuard.tractWeight(560f), 1e-6f)
+        assertEquals(0.0f, HighF0ModalGuard.tractWeight(330f), 1e-6f)
+        assertEquals(0.5f, HighF0ModalGuard.tractWeight(375f), 1e-5f)
+        assertEquals(1.0f, HighF0ModalGuard.tractWeight(420f), 1e-6f)
         assertEquals(1.0f, HighF0ModalGuard.tractWeight(1175f), 1e-6f)
 
         // Short voiceless consonant gap between 880 Hz vowels bridges smoothly to 880 Hz;
-        // leading unvoiced consonant decays smoothly; VoQS-locked voiced frame acts as a 0 Hz barrier.
+        // leading unvoiced consonant holds a flat 8-frame plateau before decaying; VoQS-locked voiced frame acts as a 0 Hz barrier.
         val tBridge = 24
         val f0Bridge = FloatArray(tBridge) { 880f }
         val vBridge = FloatArray(tBridge) { 1f }
@@ -109,7 +112,8 @@ class VtlAndSynthesisHelpersTest {
         for (t in 10..13) vBridge[t] = 0f
         for (t in 19..23) unmBridge[t] = false
         val bridged = HighF0ModalGuard.bridgeHighF0ForTractGuard(f0Bridge, vBridge, unmBridge)
-        assertTrue("Leading consonant adjacent to 880 Hz vowel should bridge > 560 Hz, got ${bridged[3]}", bridged[3] > 560f)
+        assertEquals(880f, bridged[0], 1e-4f)
+        assertEquals(880f, bridged[3], 1e-4f)
         assertEquals(880f, bridged[11], 1e-4f)
         assertEquals(880f, bridged[12], 1e-4f)
         assertEquals(0f, bridged[20], 1e-6f)
@@ -389,12 +393,13 @@ class VtlAndSynthesisHelpersTest {
         val pPlain = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "pʰ", isAspiration = true))
         for (sym in listOf("pʰʷ", "kʰʷ", "pʲʰ", "t̪ʰ", "ts̪ʰ")) {
             val pAsp = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, sym, isAspiration = true))
-            assertTrue("Expected PR >= 1100 for $sym aspiration, got ${pAsp[20]}", pAsp[20] >= 1100f)
+            // Core 2.3 (v2.3_purified_252_fortis_alias) purified aspirated stop pressure to ~1005 Pa (closure ~800 Pa).
+            assertTrue("Expected PR >= 1000 for $sym aspiration, got ${pAsp[20]}", pAsp[20] >= 1000f)
             assertTrue("Expected RA <= -0.02 for $sym aspiration, got ${pAsp[25]}", pAsp[25] <= -0.02f)
             assertTrue("Expected ASP_G >= 0.07 for $sym aspiration, got ${pAsp[30]}", pAsp[30] >= 0.07f)
 
             val pCls = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, sym, isClosure = true))
-            assertTrue("Expected PR >= 850 for $sym closure, got ${pCls[20]}", pCls[20] >= 850f)
+            assertTrue("Expected PR >= 790 for $sym closure, got ${pCls[20]}", pCls[20] >= 790f)
         }
 
         val pw = M33Contract.denormalizeM33(CanonicalM33PoseBank.lookupPoseNormSync(bank, "pʰʷ", isAspiration = true))
@@ -959,5 +964,234 @@ class VtlAndSynthesisHelpersTest {
         assertEquals(135.0, dDouble, 1e-6) // max(80*1.42=113.6, 80+55=135)
         assertEquals(213.0, dBreathyDouble, 1e-6) // max(150*1.42=213, 150+55=205)
         assertEquals(750.0, ProsodyLogicHelpers.adjustStrongAspirationDurationMs("tʰʰ", 650.0, 1.0), 1e-6)
+    }
+
+    @Test
+    fun `v1_1_10 M33 Phase 1-3 and OptB ATR RTR rules match upstream contracts`() {
+        // 1. Canonical closure recomposition for corrupted kʷ / qʷ closures
+        val kClPhys = M33Contract.M33_NEUTRAL.copyOf().apply {
+            this[4] = -0.10f // unrounded LP
+            this[8] = -0.30f // velar TCX
+            this[9] = 0.65f  // dorsal closure TCY
+            this[25] = 0.05f // purposely loose RA to verify <= -0.15 clamp
+        }
+        val kwBadClPhys = M33Contract.M33_NEUTRAL.copyOf().apply {
+            this[4] = 0.70f
+            this[8] = 1.50f // corrupted open dorsal
+            this[9] = -1.50f
+        }
+        val kClNorm = M33Contract.normalizeM33(kClPhys)
+        val kwBadNorm = M33Contract.normalizeM33(kwBadClPhys)
+        val fakeBankJson = buildString {
+            append("""{"poses_norm":{"k":""")
+            append(kClNorm.joinToString(",", "[", "]"))
+            append(""","e":""")
+            append(M33Contract.normalizeM33(M33Contract.M33_NEUTRAL).joinToString(",", "[", "]"))
+            append(""","p":""")
+            append(kClNorm.joinToString(",", "[", "]"))
+            append(""","l":""")
+            append(kClNorm.joinToString(",", "[", "]"))
+            append("""},"closure_poses_norm":{"k":""")
+            append(kClNorm.joinToString(",", "[", "]"))
+            append(""","kʷ":""")
+            append(kwBadNorm.joinToString(",", "[", "]"))
+            append("""},"aspiration_poses_norm":{}}""")
+        }
+        val loaded = CanonicalM33PoseBank.loadPoseBankFromJson(fakeBankJson)
+        val kwClOut = M33Contract.denormalizeM33(
+            CanonicalM33PoseBank.lookupPoseNormSync(loaded, "kʷ", isClosure = true),
+        )
+        assertTrue("Recomposed kʷ closure must keep dorsal closure TCY >= 0.5, got ${kwClOut[9]}", kwClOut[9] >= 0.5f)
+        assertTrue("Recomposed kʷ closure must apply lip protrusion LP >= 0.5, got ${kwClOut[4]}", kwClOut[4] >= 0.5f)
+        assertTrue("Recomposed kʷ closure must enforce voiceless glottal RA <= -0.15, got ${kwClOut[25]}", kwClOut[25] <= -0.15f + 1e-3f)
+
+        // 2. Phase 2 flat-top envelope & secondary diacritic dims (incl. native TRX/TRY/LH)
+        val env2 = M33Phase3DiacriticRules.flatTopSecondaryEnv(2, peak = 0.88f, edgeScale = 0.6f)
+        assertEquals(2, env2.size)
+        assertTrue("2-frame center-sampled peak must exceed edge value", env2[0] > 0.75f && env2[1] > 0.75f)
+        val env4 = M33Phase3DiacriticRules.flatTopSecondaryEnv(4, peak = 0.88f, edgeScale = 0.6f)
+        assertEquals(0.88f * 0.6f, env4[0], 1e-5f)
+        assertEquals(0.88f, env4[1], 1e-5f)
+        assertEquals(0.88f, env4[2], 1e-5f)
+        assertEquals(0.88f * 0.6f, env4[3], 1e-5f)
+
+        val kPharDims = IpaPhonetics32.m33SecondaryDiacriticDims(
+            IpaPhonetics32.activeArticulatoryDiacritics("kˤ"),
+            IpaPhonetics32.ipaToPhonFeatures32("k"),
+        )
+        assertTrue("kˤ must include native TRX/TRY/LH dims 17..19", 17 in kPharDims && 18 in kPharDims && 19 in kPharDims)
+
+        // 3. Phase 3 vowel & OptB consonant job gating
+        val inVocab: (String) -> Boolean = { CanonicalM33PoseBank.isExactCanonicalSymbolSync(loaded, it) }
+        val vJobAtr = M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob("e\u0318", inVocab)
+        assertNotNull(vJobAtr)
+        assertEquals("e", vJobAtr!!.modelSym)
+        assertTrue(vJobAtr.hasAtrRtr && vJobAtr.isAtr)
+        val vJobRtr = M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob("e\u0319", inVocab)
+        assertNotNull(vJobRtr)
+        assertTrue(vJobRtr!!.hasAtrRtr && !vJobRtr.isAtr)
+        assertNull(M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob("e", inVocab))
+        assertNull(M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob("e\u0318ʷ", inVocab))
+
+        val cJobLab = M33Phase3DiacriticRules.resolvePhase3ConsAtrRtrJob("p\u0319", inVocab)
+        assertNotNull(cJobLab)
+        assertEquals("p", cJobLab!!.modelSym)
+        assertFalse(cJobLab.isAtr)
+        assertNull(M33Phase3DiacriticRules.resolvePhase3ConsAtrRtrJob("ħ\u0319", inVocab))
+        assertNull(M33Phase3DiacriticRules.resolvePhase3ConsAtrRtrJob("kˤ\u0319", inVocab))
+
+        // 4. OptB vowel ATR vs RTR direction & high-F0 taper
+        val midVowel = M33Contract.M33_NEUTRAL.copyOf().apply {
+            this[0] = 0.55f; this[1] = -4.90f; this[8] = 1.10f; this[9] = -1.60f; this[17] = -1.80f
+        }
+        val dAtr = M33Phase3DiacriticRules.computeOptbVowelAtrRtrDelta33(midVowel, isAtr = true)
+        val dRtr = M33Phase3DiacriticRules.computeOptbVowelAtrRtrDelta33(midVowel, isAtr = false)
+        assertTrue("ATR lowers larynx (LH < 0), got ${dAtr[19]}", dAtr[19] < -0.15f)
+        assertTrue("RTR raises larynx (LH > 0), got ${dRtr[19]}", dRtr[19] > 0.10f)
+        assertTrue("ATR advances TRX > 0, got ${dAtr[17]}", dAtr[17] > 0f)
+        assertTrue("RTR retracts TRX < 0, got ${dRtr[17]}", dRtr[17] < 0f)
+        assertEquals(1.0f, M33Phase3DiacriticRules.optbHighF0Taper(220f), 1e-5f)
+        assertEquals(1.0f, M33Phase3DiacriticRules.optbHighF0Taper(330f), 1e-5f)
+        assertEquals(0.5f, M33Phase3DiacriticRules.optbHighF0Taper(360f), 1e-5f)
+        assertEquals(0.0f, M33Phase3DiacriticRules.optbHighF0Taper(390f), 1e-5f)
+        assertEquals(0.0f, M33Phase3DiacriticRules.optbHighF0Taper(500f), 1e-5f)
+
+        // 5. OptB consonant closure seal preservation & sonorant vs obstruent source gating
+        val kDeltas = M33Phase3DiacriticRules.computeOptbConsAtrRtrDeltas(midVowel, "k", isAtr = false)
+        assertEquals(0f, kDeltas.dClosure[8], 1e-6f)
+        assertEquals(0f, kDeltas.dClosure[9], 1e-6f)
+        assertFalse(kDeltas.isSonorant)
+        assertEquals(0f, kDeltas.dRelease[20], 1e-6f)
+        val lDeltas = M33Phase3DiacriticRules.computeOptbConsAtrRtrDeltas(midVowel, "l", isAtr = false)
+        assertTrue(lDeltas.isSonorant)
+        assertTrue(lDeltas.dRelease[20] > 0f)
+
+        // 6. OptB safe modal source delta clamps, high-F0 zeroing, and lock immunity
+        val base2 = FloatArray(2 * 33) { idx ->
+            when (idx % 33) {
+                20 -> 800f; 21 -> 0.042f; 22 -> 0.042f; 23 -> 0.015f; 24 -> 1.25f
+                25 -> 0.65f; 27 -> 0.05f; 30 -> 0.05f
+                else -> M33Contract.M33_NEUTRAL[idx % 33]
+            }
+        }
+        val out2 = base2.copyOf()
+        M33Phase3DiacriticRules.applyOptbSafeSourceDelta(
+            segBaseFlat = base2,
+            segOutFlat = out2,
+            outOffsetFrames = 0,
+            frameCount = 2,
+            delta33 = dRtr,
+            env = floatArrayOf(1f, 1f),
+            scale = 1f,
+            f0Seg = floatArrayOf(180f, 420f),
+            f0Offset = 0,
+            voSeg = floatArrayOf(1f, 1f),
+            voOffset = 0,
+            allowSource = true,
+        )
+        assertEquals(875f, out2[20], 1e-3f) // frame 0 @ 180 Hz gets +75 Pa
+        assertEquals(800f, out2[33 + 20], 1e-3f) // frame 1 @ 420 Hz tapered to 0
+        assertEquals(base2[25], out2[25], 1e-6f) // RA never touched
+        assertEquals(base2[30], out2[30], 1e-6f) // ASP_G never touched
+
+        // 7. High-front retraction palatal-dome clearance & LD floor protection
+        val highI = M33Contract.M33_NEUTRAL.copyOf().apply {
+            this[8] = 2.45f; this[9] = -0.65f; this[5] = 0.28f
+        }
+        val iRetJob = M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob("i\u0320", { it == "i" })!!
+        val (d20Ret, d33Ret) = M33Phase3DiacriticRules.computePhase3VowelDeltas(highI, iRetJob)
+        assertNull(d33Ret)
+        assertTrue("High-front [i̠] must add palatal-dome TCY clearance < -0.20, got ${d20Ret[9]}", d20Ret[9] < -0.20f)
+    }
+
+    @Test
+    fun `Core 2_3 runtime switches, symmetric overlap chunking, voiced aspiration, glottal RTR and KO AP THLH`() {
+        // 1. Core 2.3 tract2vox-m33-nsf-params.json sidecar switches
+        val nsfFile = listOf(
+            File("../app/src/main/assets/voxfigura/acoustic/tract2vox-m33-nsf-params.json"),
+            File("../../app/src/main/assets/voxfigura/acoustic/tract2vox-m33-nsf-params.json"),
+            File("app/src/main/assets/voxfigura/acoustic/tract2vox-m33-nsf-params.json"),
+        ).firstOrNull { it.isFile }
+        if (nsfFile != null) {
+            val obj = Json.parseToJsonElement(nsfFile.readText(Charsets.UTF_8)).jsonObject
+            assertEquals("false", obj["asp_tilt_in_harm"]?.jsonPrimitive?.content)
+            assertEquals(0.45, obj["valley_guard_scale"]?.jsonPrimitive?.content?.toDouble() ?: -1.0, 1e-6)
+            assertEquals(0.25, obj["runtime_lh_vtln_scale"]?.jsonPrimitive?.content?.toDouble() ?: -1.0, 1e-6)
+        }
+
+        // 2. Dynamic anchor silence-trimming constants
+        assertEquals(3, TimbreAnchorSupport.SILENCE_TRIM_PAD_FRAMES)
+        assertEquals(6, TimbreAnchorSupport.MAX_TRAIL_SIL_FRAMES)
+
+        // 3. Mirror symmetric overlap chunk spans & raised-cosine weights
+        val spans = MirrorInversionPipeline.buildSymmetricChunkSpans(520, chunkFrames = 200, minTailFrames = 64)
+        assertTrue("Expected multi-chunk spans for 520 frames, got $spans", spans.size >= 2)
+        assertEquals(0, spans.first().first)
+        assertEquals(520, spans.last().second)
+        for (i in 0 until spans.lastIndex) {
+            assertEquals(spans[i].second, spans[i + 1].first)
+        }
+        val wMid = MirrorInversionPipeline.chunkBlendWeights(0, 40, fade = 16, isFirst = false, isLast = false)
+        assertEquals(40, wMid.size)
+        assertTrue(wMid[0] < 0.05f && wMid[39] < 0.05f)
+        assertEquals(1.0f, wMid[20], 1e-5f)
+
+        // 4. Voiced/murmured aspiration classification & calibrated V5 source
+        val bMur = IpaPhonetics32.classifyVoicedAspiration("b\u02b1")
+        assertNotNull(bMur)
+        assertTrue(bMur!!.isTrueVoiced && bMur.isStopOrAff && !bMur.isAffricate)
+        val dzMur = IpaPhonetics32.classifyVoicedAspiration("d\u0361ʑ\u02b1")
+        assertNotNull(dzMur)
+        assertTrue(dzMur!!.isTrueVoiced && dzMur.isAffricate)
+        val pMur = IpaPhonetics32.classifyVoicedAspiration("p\u02b1")
+        assertNotNull(pMur)
+        assertTrue(pMur!!.isVoicelessMurmur)
+        assertNull(IpaPhonetics32.classifyVoicedAspiration("pʰ"))
+        assertEquals(1040f, IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13[0], 1e-4f)
+        assertEquals(0.78f, IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13[10], 1e-4f)
+
+        // 5. OptB glottal RTR keeps tcy=0 / tb=0 with restrained tcx=0.55x so pharyngeal area z4 contracts
+        val neutral = M33Contract.M33_NEUTRAL.copyOf()
+        val glotRtr = M33Phase3DiacriticRules.computeOptbConsAtrRtrDeltas(neutral, "ʔ", isAtr = false)
+        assertEquals(0f, glotRtr.dClosure[9], 1e-6f)
+        assertEquals(0f, glotRtr.dClosure[12], 1e-6f)
+        assertEquals(0f, glotRtr.dRelease[9], 1e-6f)
+        assertEquals(0f, glotRtr.dRelease[12], 1e-6f)
+        assertTrue("Glottal RTR must retract TCX < 0, got ${glotRtr.dRelease[8]}", glotRtr.dRelease[8] < -0.05f)
+        assertTrue("Glottal RTR must retract TRX < 0, got ${glotRtr.dRelease[17]}", glotRtr.dRelease[17] < -0.05f)
+
+        // 6. [i̠] palatal-dome clearance trigger ramp starts at TCX = 2.15 (positive trigger at 2.25)
+        val midHighI = M33Contract.M33_NEUTRAL.copyOf().apply {
+            this[8] = 2.25f; this[9] = -0.70f; this[5] = 0.28f
+        }
+        val iRetJob = M33Phase3DiacriticRules.resolvePhase3VowelDiacriticJob("i\u0320", { it == "i" })!!
+        val (d20Ramp, _) = M33Phase3DiacriticRules.computePhase3VowelDeltas(midHighI, iRetJob)
+        assertTrue("Expected [i̠] dome clearance active at TCX=2.25 (ramp 2.15), got dTCY=${d20Ramp[9]}", d20Ramp[9] < -0.10f)
+
+        // 7. Unreleased pre-consonantal normal-role coda glottal stop (VʔC -> true; VʔV -> false)
+        val vGlotC = listOf(
+            AnnotationSpanInput(0, 32, 0, 7680, "ə", "normal"),
+            AnnotationSpanInput(32, 40, 7680, 9600, "ʔ", "normal"),
+            AnnotationSpanInput(40, 72, 9600, 17280, "k", "closure"),
+        )
+        assertTrue(CoreSynthesisPipeline.isUnreleasedCodaGlottalStop(vGlotC, 1))
+
+        // 8. Korean AP THLH prosody & H/M/L tone mapping
+        assertTrue(ProsodyLogicHelpers.isKoApHighOnset("카", listOf("kʰ", "a")))
+        assertFalse(ProsodyLogicHelpers.isKoApHighOnset("가", listOf("k", "a")))
+        assertTrue(ProsodyLogicHelpers.assignKoApThlhIds(4, initHigh = true).contentEquals(intArrayOf(13, 13, 15, 13)))
+        assertTrue(ProsodyLogicHelpers.assignKoApThlhIds(4, initHigh = false).contentEquals(intArrayOf(15, 13, 15, 13)))
+        assertEquals(13, ProsodyLogicHelpers.mapToneToId("H", "ko"))
+        assertEquals(14, ProsodyLogicHelpers.mapToneToId("M", "ko"))
+        assertEquals(15, ProsodyLogicHelpers.mapToneToId("L", "ko"))
+
+        // 9. SwiftF0 high-F0 octave-doubling guard (550 Hz sine erroneously reported as 1100 Hz snaps back to ~550 Hz)
+        val sr = 16000
+        val pcm550 = FloatArray(4096) { n ->
+            (0.6 * sin(2.0 * PI * 550.0 * n / sr) + 0.4 * sin(2.0 * PI * 1100.0 * n / sr)).toFloat()
+        }
+        val hzTest = FloatArray(4096 / 256) { 1100f }
+        SwiftF0Tracker.correctHighOctaveDoubling(pcm550, hzTest, minHz = 46.875f)
+        assertEquals(550f, hzTest[8], 10f)
     }
 }

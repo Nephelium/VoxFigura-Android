@@ -1,6 +1,6 @@
 # VoxFigura-Android
 
-[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.1.13`**，对应底层 **VoxFigura Core 2.2 M33**，同步上游 **`v1.1.9` (`ddc4f35`)**：《汉字音典》v4 读音层次标签清洗与文白/新老派筛选、长停顿（≥ 160 ms）零重叠跨句隔离、词尾无闻除阻喉塞 `-ʔ` 封口、汉学腭化音段对齐、词尾送气塞音平滑衰减、强送气 `ʰʰ`/`ʱʱ` 时长拉长及多方言实验台字间间隔）。
+[VoxFigura](https://github.com/Nephelium/VoxFigura) 的原生安卓端侧声学合成、国际音标查音与声道重建应用（**`v1.2.0`**，对应底层 **VoxFigura Core 2.3 M33** 全系 9 槽模型换新，同步上游 **`v1.2.0` (`f39b93b`)**，完整包含 `v1.1.10` 超音段与严式附加符号全链路生效、全格式音频统一解码、OptB ATR/RTR 声学精修与 WebView 播放防冻结恢复）。
 
 - 开源仓库：[https://github.com/Nephelium/VoxFigura-Android](https://github.com/Nephelium/VoxFigura-Android)
 - 上游项目：[https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)
@@ -9,16 +9,16 @@
 ## 主要特性
 
 - **同源端侧完整工作台与原生硬件导出**：通过原生 Jetpack Compose 外壳托管本地安全回环 HTTP 引擎（Ktor CIO）与上游 Web 工作台，内置 Android 原生 `MediaCodec`（H.264 `COLOR_FormatSurface` + 无头 EGL 1.4/GLES 2.0 + AAC-LC）与 `MediaMuxer` + Fast-Start MP4 封装后端，直接支持剪辑台 1080p MP4 成片、动态发音卡 MP4 与 `M4A` 音频导出，并针对手机竖屏 / 横屏与平板自适应重构顶部「撤销 / 重做」、底部导航、词典与连读变调交互及导出防息屏/512 MiB SAF 大文件暂存。
-- **Core 2.2 端侧神经声学与 C++17 NDK DSP**：
-  - `onnxruntime-android`（文件路径 mmap + XNNPACK EP + `EngineSessionManager` 会话 LRU 峰值 ≤ 220 MB）驱动 `Text2Prosody-Lite`、`IPA2Tract-Lite`、`Tract2Area-Proxy`、`Tract2Vox-Lite`、`Vox2Tract-Lite`、`Vox2Align-Lite v2`、`DPDFNet2`、`Vox2Spk-Lite` 与内置 `SwiftF0`，支持擦化元音、双部位协同辅音、清鼻音、圆唇气声元音及女声 `W02` 全套声道与声门守卫。
+- **Core 2.3 端侧神经声学与 C++17 NDK DSP**：
+  - `onnxruntime-android`（文件路径 mmap + XNNPACK EP + `EngineSessionManager` 会话 LRU 峰值 ≤ 220 MB）驱动 `Text2Prosody-Lite v3.1`、`IPA2Tract-Lite v4.1`、`Tract2Area-Proxy v2`、`Tract2Vox-Lite V5.1-Hybrid-TD-FIR`、`Vox2Tract-Lite v23`、`Vox2Align-Lite v2.3`、`DPDFNet2`、`Vox2Spk-Lite v3.4` 与内置 `SwiftF0`，支持三项声码器解耦开关（`asp_tilt_in_harm=false`、`valley_guard_scale=0.45`、`runtime_lh_vtln_scale=0.25`）、长音频对称重叠滑窗去接缝跳变、动态锚点静音裁切、浊送气分段气声延续与基频微降、宽域高基频守卫（`330..420 Hz` 平顶桥接及 `>600 Hz` 倍频修正）、韩语零 `U+0348` 紧音回退与 `KO_AP` `THLH` 韵律。
   - C++17 NDK 原生计算层严格使用 `Float64` 完成 3 阶临界阻尼 `qTA` 递归、64 谐波 NSF、V5-TD-FIR / Wideband / LowCreak 24 kHz 声码器 DSP（含三段式噪声尖峰抑制守卫）、15 组 VoQS 发声态调制及并发 VTL 2.4 纯几何声道求解池。
 - **零漂移 G2P 与词典系统**：嵌入式 QuickJS 单线程沙箱运行 `g2p-core.bundle.js`，离线覆盖普通话、粤语、现代汉语方言（含内置北大《汉语方言词汇》十八方言对比分片）、21 套古汉语拟音（含 2026 `unt` 切韵 RTR 及 Polyhedron 2022/2014 双版本方案）以及英/日/韩/西多语转写；超 60 秒长文本或导入标注自动分段无硬上限流式合成；严禁自内置 `osfans/MCPDict`，支持按需由用户通过系统文件选择器（SAF）只读挂载本地 `.db`/`.apk`（内嵌 `androidx.sqlite:sqlite-bundled` 原生 FTS5 引擎与 v4 学术标音及读音层次标签清洗管线，全面兼容新版汉字音典全虚表数据库）。
 
-## 双风味安装包（`v1.1.13`, `versionCode = 12300`）
+## 双风味安装包（`v1.2.0`, `versionCode = 120000`）
 
 | 风味 | 说明 |
 | :--- | :--- |
-| **`offlineFull`** | 内置全部 9 个 Core 2.2 离线模型与 IPA 实录证据包（161.16 MiB）及全量基础词典/字体，安装即全离线运行。 |
+| **`offlineFull`** | 内置全部 Core 2.3 (M33) 离线模型（9 槽 ONNX 共 161.58 MiB，含基础包内置 `SwiftF0`）与 IPA 实录证据包（9 项按需资产合计 163.40 MiB）及全量基础词典/字体，安装即全离线运行。 |
 | **`lite`** | 内置全量词典、655 音标索引、`SwiftF0`（132 KB）与 `PTBIPAPlus` 字体；按需包走官网主镜像（`phonetictoolbox.com` / `browser-models/` 哈希命名直链）与 GitHub CDN 双源断点续传或本地导入。 |
 
 ## 许可证与合规声明

@@ -1,6 +1,6 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "ddc4f35fa53c283ec8ad16a5f96949ead63c2732",
+  "upstream_commit": "f39b93b619baadf9ffcc8ab097b1c41b9426a369",
   "upstream_dirty": true,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
@@ -1182,13 +1182,13 @@
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
-      "upstream_sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec",
-      "upstream_bytes": 106561,
+      "upstream_sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a",
+      "upstream_bytes": 226078,
       "target_rel": "acoustic/canonical-m33-poses-narrow.json",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 106561,
-      "target_sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec"
+      "target_bytes": 226078,
+      "target_sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a"
     },
     {
       "id": "acoustic/ref-dynamic-m33-bank.json.vfgz",
@@ -1208,65 +1208,65 @@
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json",
-      "upstream_sha256": "d7daadfbb0e932833bba64d74d00f49fb44e72fc22a47c71a5b87dffa0ccfc99",
-      "upstream_bytes": 549,
+      "upstream_sha256": "af4af73d3aa1a40043c7f0ceb3fb65e7ceae8ebb9fd8b90535c1788b53f369bc",
+      "upstream_bytes": 719,
       "target_rel": "acoustic/tract2vox-m33-nsf-params.json",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 549,
-      "target_sha256": "d7daadfbb0e932833bba64d74d00f49fb44e72fc22a47c71a5b87dffa0ccfc99"
+      "target_bytes": 719,
+      "target_sha256": "af4af73d3aa1a40043c7f0ceb3fb65e7ceae8ebb9fd8b90535c1788b53f369bc"
     },
     {
       "id": "acoustic/vox2align-m33-vocab.json",
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json",
-      "upstream_sha256": "c93a78c26f0af5aeca2593b6514b3663d9070e3e423e992fb53601bd55962ddd",
-      "upstream_bytes": 219111,
+      "upstream_sha256": "1be4895eca7dc5b0523a4bdcd62475a3f8b9c776dfc7b581a5ffbd878d403975",
+      "upstream_bytes": 219096,
       "target_rel": "acoustic/vox2align-m33-vocab.json",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 219111,
-      "target_sha256": "c93a78c26f0af5aeca2593b6514b3663d9070e3e423e992fb53601bd55962ddd"
+      "target_bytes": 219096,
+      "target_sha256": "1be4895eca7dc5b0523a4bdcd62475a3f8b9c776dfc7b581a5ffbd878d403975"
     },
     {
       "id": "acoustic/default-ipa-poses.vfpack",
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/default-ipa-poses.vfpack",
-      "upstream_sha256": "7c6a07151469330467f4ece857f848d5d62a201e4ee2f671480d55e8813dd1db",
-      "upstream_bytes": 29734,
+      "upstream_sha256": "6b52c47a27aa868d4ce334468c3643a82a6157dc92713f782da1253f953056ad",
+      "upstream_bytes": 28770,
       "target_rel": "acoustic/default-ipa-poses.vfpack",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 29734,
-      "target_sha256": "7c6a07151469330467f4ece857f848d5d62a201e4ee2f671480d55e8813dd1db"
+      "target_bytes": 28770,
+      "target_sha256": "6b52c47a27aa868d4ce334468c3643a82a6157dc92713f782da1253f953056ad"
     },
     {
       "id": "acoustic/synthesis-preview-embedding.f32",
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/synthesis-preview-embedding.f32",
-      "upstream_sha256": "dd8f6a8340649a50c5d941e7f8d9d860c74ef8e557f67b005154ed1d122b0b19",
+      "upstream_sha256": "6c4733c041e0eb66bed54f69da081eb9a1f617c02050a9ee18bcc36c2845ab81",
       "upstream_bytes": 2048,
       "target_rel": "acoustic/synthesis-preview-embedding.f32",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
       "target_bytes": 2048,
-      "target_sha256": "dd8f6a8340649a50c5d941e7f8d9d860c74ef8e557f67b005154ed1d122b0b19"
+      "target_sha256": "6c4733c041e0eb66bed54f69da081eb9a1f617c02050a9ee18bcc36c2845ab81"
     },
     {
       "id": "acoustic/synthesis-female-embedding.f32",
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/synthesis-female-embedding.f32",
-      "upstream_sha256": "752668f1288745244f6628fa11f76e422e0d2c21a6fff483235d256fc32a6829",
+      "upstream_sha256": "aa41661d09b6ca1cc9835c3067ae64007e46f954071cd2cd68f951e59c101bb9",
       "upstream_bytes": 2048,
       "target_rel": "acoustic/synthesis-female-embedding.f32",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
       "target_bytes": 2048,
-      "target_sha256": "752668f1288745244f6628fa11f76e422e0d2c21a6fff483235d256fc32a6829"
+      "target_sha256": "aa41661d09b6ca1cc9835c3067ae64007e46f954071cd2cd68f951e59c101bb9"
     },
     {
       "id": "acoustic/ipa-recorded-poses.json",
@@ -1771,8 +1771,8 @@
       "official_name": "Text2Prosody-Lite",
       "zh_name": "文本韵律预测模型",
       "bytes": 12906548,
-      "sha256": "eb45ed4ffd2366718446eb12bde07dda3a5acf9bbbd50a7710ce8d282630ffe3",
-      "mirror_rel": "browser-models/Text2Prosody-Lite-eb45ed4ffd236671.onnx",
+      "sha256": "cfb7381f0258dc66f11688952c669ee95234c85382179dae3aeac4a0c4d1e0f7",
+      "mirror_rel": "browser-models/Text2Prosody-Lite-cfb7381f0258dc66.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/Text2Prosody-Lite/text2prosody_lite.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Research/Check Upstream)"
@@ -1784,8 +1784,8 @@
       "official_name": "IPA2Tract-Lite",
       "zh_name": "音素声道构音协同预测模型",
       "bytes": 22390448,
-      "sha256": "f0f663ae9272b51cb12429336408b5e157a6565774448934469ddde81f5f6130",
-      "mirror_rel": "browser-models/IPA2Tract-Lite-f0f663ae9272b51c.onnx",
+      "sha256": "f84ddb002503d1d65c77b8159afcf1106918ca812be0bc98d59c5a1cc33e4d38",
+      "mirror_rel": "browser-models/IPA2Tract-Lite-f84ddb002503d1d6.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/IPA2Tract-Lite/ipa2tract_lite.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Research/Check Upstream)"
@@ -1809,9 +1809,9 @@
       "tier": "ondemand:core-synth",
       "official_name": "Tract2Vox-Lite",
       "zh_name": "声道特征神经声码器",
-      "bytes": 45685092,
-      "sha256": "1e45414aaa0257c67750fb653ffc89959eb7fcb528d9430f73d9bc17713cb934",
-      "mirror_rel": "browser-models/Tract2Vox-Lite-1e45414aaa0257c6.onnx",
+      "bytes": 48066304,
+      "sha256": "605958103bc297d227186b7c991da39eab34db6290877124d7b0e862ba7808e0",
+      "mirror_rel": "browser-models/Tract2Vox-Lite-605958103bc297d2.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_lite.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Research/Check Upstream)"
@@ -1823,8 +1823,8 @@
       "official_name": "Vox2Tract-Lite",
       "zh_name": "声学反演声道构音重建模型",
       "bytes": 24297978,
-      "sha256": "95a40a809b9f7264ae5c2a370281798d270f669f7c13810846b4cbcd83dc6790",
-      "mirror_rel": "browser-models/Vox2Tract-Lite-95a40a809b9f7264.onnx",
+      "sha256": "7951fa45cd94446f6b9c07cc70832d1f717a180cbe0acc4a7621422f6ae8645e",
+      "mirror_rel": "browser-models/Vox2Tract-Lite-7951fa45cd94446f.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Research/Check Upstream)"
@@ -1835,9 +1835,9 @@
       "tier": "ondemand:mirror-inversion",
       "official_name": "Vox2Align-Lite v2",
       "zh_name": "语音音素CTC与边界强制对齐模型",
-      "bytes": 38899614,
-      "sha256": "7bf1eafcb7c8d25610caf5bd3da51fe3103d4f50decb7531f25465305aa5c9b0",
-      "mirror_rel": "browser-models/Vox2Align-Lite-7bf1eafcb7c8d256.onnx",
+      "bytes": 38867033,
+      "sha256": "d5eddf30abbb7096e0bca26dfd1c321643f6ec8a28b85a9efc4646d168c59bd3",
+      "mirror_rel": "browser-models/Vox2Align-Lite-d5eddf30abbb7096.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Research/Check Upstream)"
@@ -1862,8 +1862,8 @@
       "official_name": "Vox2Spk-Lite",
       "zh_name": "512 维说话人声纹音色编码器",
       "bytes": 9215812,
-      "sha256": "7aa28c62287103813dff5245610e6fdf2138b1340552669bdbbf59386f5f88af",
-      "mirror_rel": "browser-models/Vox2Spk-Lite-7aa28c6228710381.onnx",
+      "sha256": "f2954309e8bb88baf2735d581ab586b212e9f904beea5540c5a37bb5bbbe1d67",
+      "mirror_rel": "browser-models/Vox2Spk-Lite-f2954309e8bb88ba.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/Vox2Spk-Lite/vox2spk_lite.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Restricted / Opt-in Consent)"
@@ -1886,8 +1886,8 @@
     {
       "id": "js/g2p-core.bundle.js",
       "target_rel": "js/g2p-core.bundle.js",
-      "target_bytes": 357666,
-      "target_sha256": "6eacb5dc85b1a71263805000de523be318fb3abed6c0e4bbf20f87eee9c9f842",
+      "target_bytes": 361385,
+      "target_sha256": "fb3a959899972674f49c88b36bc9974bb8efdf193dd2e4d0d1aa6153c444bb54",
       "source_packages": [
         "packages/g2p-ts",
         "packages/core-ts",
@@ -2195,9 +2195,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 82066,
-    "manifest_sha256": "b36818b319b91ab8a74da10b0be1fa257141bad3e663efa9843da37458a01447",
+    "manifest_sha256": "ed8a0c65decb85cc70d832c65d0456f84fee0d721b7c3fbd63a5fee7d02396d1",
     "file_count": 488,
-    "total_bytes": 42653145
+    "total_bytes": 42721977
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

@@ -10,15 +10,72 @@ import java.io.File
 import java.nio.ByteOrder
 
 /**
+ * Raised when an input audio clip exceeds the configured duration ceiling.
+ */
+class AudioDurationExceededException(message: String) : IllegalArgumentException(message)
+
+/**
  * Pluggable compressed-audio fallback decoder (e.g. MP3, M4A/AAC, OGG/Opus, FLAC) used when
  * input bytes are not a RIFF/WAVE container. Keeps pure-JVM routes unit-testable without Robolectric.
  */
 fun interface CompressedAudioDecoder {
     fun decodeToMonoFloat(bytes: ByteArray, hintFilename: String?): DecodedWav
+
+    fun decodeToMonoFloat(bytes: ByteArray, hintFilename: String?, maxDurationSec: Double): DecodedWav =
+        decodeToMonoFloat(bytes, hintFilename)
 }
 
 internal object AudioFormatDecoder {
-    private val ALLOWED_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "webm")
+    const val DEFAULT_MAX_DURATION_SEC: Double = 65.0
+    const val MAX_DECODE_DURATION_SEC: Double = 600.0
+
+    private val ALLOWED_EXTS = setOf(
+        "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "webm",
+        "mp4", "mkv", "mka", "amr", "3gp", "aif", "aiff", "mp2",
+    )
+
+    private val BLOCKED_PLAYLIST_PREFIXES = listOf(
+        "ffconcat", "#extm3u", "#ext-x-", "[playlist]", "<asx", "<smil",
+        "#!", "<?xml", "<html", "<!doctype",
+    )
+    private val BLOCKED_PLAYLIST_SUBSTRINGS = listOf(
+        "ffconcat", "#extm3u", "#ext-x-", "[playlist]", "<asx", "<smil",
+    )
+
+    fun formatDurationExceeded(actualSec: Double, maxSec: Double): String {
+        var actualTxt = String.format(java.util.Locale.US, "%.1f", actualSec)
+        val maxTxt = String.format(java.util.Locale.US, "%.1f", maxSec)
+        if (actualTxt == maxTxt) {
+            actualTxt = String.format(java.util.Locale.US, "%.2f", actualSec)
+        }
+        return "音频时长 ${actualTxt}s 超过上限 ${maxTxt}s"
+    }
+
+    fun validateHeaderSafe(bytes: ByteArray, hintFilename: String? = null) {
+        if (bytes.isEmpty()) throw IllegalArgumentException("输入音频内容为空")
+        val headLen = minOf(bytes.size, 4096)
+        val isAmr = headLen >= 5 &&
+            bytes[0] == '#'.code.toByte() &&
+            bytes[1] == '!'.code.toByte() &&
+            bytes[2] == 'A'.code.toByte() &&
+            bytes[3] == 'M'.code.toByte() &&
+            bytes[4] == 'R'.code.toByte()
+        var start = 0
+        if (headLen >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            start = 3
+        }
+        while (start < headLen && bytes[start].toInt().let { it == 0x20 || it == 0x09 || it == 0x0A || it == 0x0D }) {
+            start++
+        }
+        val headStr = String(bytes, start, headLen - start, Charsets.ISO_8859_1).lowercase(java.util.Locale.US)
+        val label = hintFilename?.takeIf { it.isNotBlank() } ?: "audio"
+        for (bad in BLOCKED_PLAYLIST_PREFIXES) {
+            if (bad == "#!" && isAmr) continue
+            if (headStr.startsWith(bad) || (bad in BLOCKED_PLAYLIST_SUBSTRINGS && bad in headStr)) {
+                throw IllegalArgumentException("拒绝解码播放列表或脚本文件 ($label)")
+            }
+        }
+    }
 
     fun isRiffWaveBytes(bytes: ByteArray): Boolean {
         if (bytes.size < 12) return false
@@ -36,21 +93,53 @@ internal object AudioFormatDecoder {
         bytes: ByteArray,
         hintFilename: String? = null,
         fallback: CompressedAudioDecoder? = null,
+        maxDurationSec: Double? = null,
     ): DecodedWav {
-        if (isRiffWaveBytes(bytes)) {
-            return WavCodec.decodeWavToMonoFloat(bytes)
+        validateHeaderSafe(bytes, hintFilename)
+        val decoded = if (isRiffWaveBytes(bytes)) {
+            WavCodec.decodeWavToMonoFloat(bytes)
+        } else {
+            val dec = fallback ?: throw IllegalArgumentException("Not a RIFF/WAVE file")
+            if (maxDurationSec != null) {
+                dec.decodeToMonoFloat(bytes, hintFilename, maxDurationSec)
+            } else {
+                dec.decodeToMonoFloat(bytes, hintFilename)
+            }
         }
-        val dec = fallback ?: throw IllegalArgumentException("Not a RIFF/WAVE file")
-        return dec.decodeToMonoFloat(bytes, hintFilename)
+        if (maxDurationSec != null && decoded.sampleRateHz > 0) {
+            val maxSamples = kotlin.math.round(maxDurationSec * decoded.sampleRateHz.toDouble()).toLong()
+            if (decoded.samples.size.toLong() > maxSamples) {
+                val actualSec = decoded.samples.size.toDouble() / decoded.sampleRateHz.toDouble()
+                throw AudioDurationExceededException(formatDurationExceeded(actualSec, maxDurationSec))
+            }
+        }
+        return decoded
     }
 
     fun ensureRiffWavBytes(
         bytes: ByteArray,
         hintFilename: String? = null,
         fallback: CompressedAudioDecoder? = null,
+        maxDurationSec: Double? = null,
     ): ByteArray {
-        if (isRiffWaveBytes(bytes)) return bytes
-        val decoded = decodeAudioBytesToMonoFloat(bytes, hintFilename, fallback)
+        validateHeaderSafe(bytes, hintFilename)
+        if (isRiffWaveBytes(bytes)) {
+            if (maxDurationSec != null) {
+                decodeAudioBytesToMonoFloat(bytes, hintFilename, fallback, maxDurationSec)
+            }
+            return bytes
+        }
+        val decoded = decodeAudioBytesToMonoFloat(bytes, hintFilename, fallback, maxDurationSec)
+        return WavCodec.encodePcm16Wav(decoded.samples, decoded.sampleRateHz)
+    }
+
+    fun transcodeToWavBytes(
+        bytes: ByteArray,
+        hintFilename: String? = null,
+        fallback: CompressedAudioDecoder? = null,
+        maxDurationSec: Double = MAX_DECODE_DURATION_SEC,
+    ): ByteArray {
+        val decoded = decodeAudioBytesToMonoFloat(bytes, hintFilename, fallback, maxDurationSec)
         return WavCodec.encodePcm16Wav(decoded.samples, decoded.sampleRateHz)
     }
 
@@ -71,8 +160,16 @@ internal object AudioFormatDecoder {
 class AndroidMediaAudioDecoder(
     private val cacheDir: File,
 ) : CompressedAudioDecoder {
-    override fun decodeToMonoFloat(bytes: ByteArray, hintFilename: String?): DecodedWav {
-        require(bytes.size >= 16) { "音频数据过短，无法解码" }
+    override fun decodeToMonoFloat(bytes: ByteArray, hintFilename: String?): DecodedWav =
+        decodeToMonoFloat(bytes, hintFilename, AudioFormatDecoder.DEFAULT_MAX_DURATION_SEC)
+
+    override fun decodeToMonoFloat(
+        bytes: ByteArray,
+        hintFilename: String?,
+        maxDurationSec: Double,
+    ): DecodedWav {
+        require(bytes.size >= 12) { "音频数据过短，无法解码" }
+        val limitSec = maxDurationSec.coerceIn(0.05, AudioFormatDecoder.MAX_DECODE_DURATION_SEC)
         cacheDir.mkdirs()
         val tmpFile = File.createTempFile("vf_dec_", AudioFormatDecoder.safeTempSuffix(hintFilename), cacheDir)
         val extractor = MediaExtractor()
@@ -120,13 +217,13 @@ class AndroidMediaAudioDecoder(
             val info = MediaCodec.BufferInfo()
             val monoChunks = ArrayList<FloatArray>(32)
             var totalMonoSamples = 0
-            var maxMonoSamples = 65 * sampleRate
+            var maxMonoSamples = kotlin.math.ceil(limitSec * sampleRate.toDouble()).toInt().coerceAtLeast(1)
 
             var inputDone = false
             var outputDone = false
             var emptyPollsAfterEos = 0
             var noProgressPolls = 0
-            val deadlineMs = System.currentTimeMillis() + 20_000L
+            val deadlineMs = System.currentTimeMillis() + (if (limitSec > 90.0) 60_000L else 20_000L)
 
             while (!outputDone) {
                 var madeProgress = false
@@ -158,14 +255,15 @@ class AndroidMediaAudioDecoder(
                                 outBuf.limit(info.offset + info.size)
                                 val mono = extractMonoChunk(outBuf, info.size, channelCount, pcmEncoding)
                                 if (mono.isNotEmpty()) {
-                                    val remain = maxMonoSamples - totalMonoSamples
-                                    if (remain <= 0) {
+                                    if (totalMonoSamples + mono.size > maxMonoSamples) {
                                         dec.releaseOutputBuffer(outIdx, false)
-                                        throw IllegalArgumentException("输入音频时长超过 65 秒上限")
+                                        val actualSec = (totalMonoSamples + mono.size).toDouble() / sampleRate.toDouble()
+                                        throw AudioDurationExceededException(
+                                            AudioFormatDecoder.formatDurationExceeded(actualSec, limitSec),
+                                        )
                                     }
-                                    val take = minOf(mono.size, remain)
-                                    monoChunks.add(if (take == mono.size) mono else mono.copyOf(take))
-                                    totalMonoSamples += take
+                                    monoChunks.add(mono)
+                                    totalMonoSamples += mono.size
                                 }
                             }
                         }
@@ -179,7 +277,7 @@ class AndroidMediaAudioDecoder(
                         val outFmt = dec.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 192000)
-                            maxMonoSamples = 65 * sampleRate
+                            maxMonoSamples = kotlin.math.ceil(limitSec * sampleRate.toDouble()).toInt().coerceAtLeast(1)
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)

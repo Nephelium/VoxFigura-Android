@@ -57,6 +57,9 @@ struct V5NsfParams {
     double jitDp = 0.036;
     double jitRescue = 0.048;
     double jitCap = 0.09;
+    bool aspTiltInHarm = true;
+    double valleyGuardScale = 1.0;
+    double runtimeLhVtlnScale = 1.0;
 };
 
 struct V5NoisePack {
@@ -155,7 +158,8 @@ std::vector<float> applyMidHighF0HarmonicValleyGuard24k(
     const float* f0Hz,
     const float* voiced,
     int T,
-    int frames
+    int frames,
+    const V5NsfParams& params = V5NsfParams{}
 );
 
 std::vector<float> applyV5NoiseSpikeGuard24k(
@@ -188,7 +192,8 @@ std::vector<float> buildHighF0ModalProbeM33Norm(
     const float* m33Norm,
     const float* f0Hz,
     const float* voiced,
-    int T
+    int T,
+    const V5NsfParams& params = V5NsfParams{}
 );
 
 HighF0ConsonantGates computeHighF0ConsonantGates100Hz(

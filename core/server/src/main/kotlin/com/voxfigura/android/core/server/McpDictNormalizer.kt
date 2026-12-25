@@ -741,7 +741,7 @@ internal object McpDictNormalizer {
                     val (tVal, mappedName) = mappedTone
                     toneName = mappedName
                     body = body.substring(0, body.length - candKey.length)
-                    if (candKey == "0" || tVal == "0") {
+                    if (tVal == "0" || (tVal.isEmpty() && candKey == "0")) {
                         toneBars = "⁰"
                     } else if (tVal.isNotEmpty()) {
                         var primaryVal = TONE_SPLIT_RE.split(tVal)[0]

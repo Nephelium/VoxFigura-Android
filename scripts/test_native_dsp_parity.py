@@ -79,11 +79,14 @@ HOST_EXPORT void host_generate_v5_noise_pack(
 
 HOST_EXPORT int host_v5_pre_stft(
     const float* m33_norm, const float* f0_hz, const float* voiced, int T,
-    uint32_t seed, int wideband,
+    uint32_t seed, int wideband, int asp_tilt_in_harm, double valley_guard_scale, double runtime_lh_vtln_scale,
     float* out_exc_lm, float* out_exc_cos, float* out_exc_sin,
     float* out_n_wb, float* out_exc_hi
 ) {
     voxfigura::V5NsfParams params;
+    params.aspTiltInHarm = asp_tilt_in_harm != 0;
+    params.valleyGuardScale = valley_guard_scale;
+    params.runtimeLhVtlnScale = runtime_lh_vtln_scale;
     auto noise = voxfigura::generateV5NoisePack(T, seed);
     for (size_t i = 0; i < noise.nWb.size(); ++i) out_n_wb[i] = noise.nWb[i];
 
@@ -118,9 +121,11 @@ HOST_EXPORT void host_build_low_creak_probe(
 
 HOST_EXPORT void host_build_high_f0_probe(
     const float* m33_norm, const float* f0_hz, const float* voiced, int T,
-    float* out_probe_norm
+    int asp_tilt_in_harm, float* out_probe_norm
 ) {
-    auto res = voxfigura::buildHighF0ModalProbeM33Norm(m33_norm, f0_hz, voiced, T);
+    voxfigura::V5NsfParams params;
+    params.aspTiltInHarm = asp_tilt_in_harm != 0;
+    auto res = voxfigura::buildHighF0ModalProbeM33Norm(m33_norm, f0_hz, voiced, T, params);
     for (size_t i = 0; i < res.size(); ++i) out_probe_norm[i] = res[i];
 }
 
@@ -154,7 +159,9 @@ HOST_EXPORT void host_v5_post(
     const float* exc_lm, const float* exc_cos, const float* exc_sin,
     const float* log_mag, const float* d_cos, const float* d_sin,
     const float* f_cos, const float* f_sin, const float* noise_log_mag,
-    const float* n_wb, int n_wb_len, float* out_wav
+    const float* n_wb, int n_wb_len,
+    int asp_tilt_in_harm, double valley_guard_scale, double runtime_lh_vtln_scale,
+    float* out_wav
 ) {
     voxfigura::V5ExcitationStft stft;
     stft.frames = frames;
@@ -163,6 +170,9 @@ HOST_EXPORT void host_v5_post(
     stft.excUCos.assign(exc_cos, exc_cos + total);
     stft.excUSin.assign(exc_sin, exc_sin + total);
     voxfigura::V5NsfParams params;
+    params.aspTiltInHarm = asp_tilt_in_harm != 0;
+    params.valleyGuardScale = valley_guard_scale;
+    params.runtimeLhVtlnScale = runtime_lh_vtln_scale;
     auto wav = voxfigura::synthesizeTract2VoxV5Post(
         m33_norm, voiced, f0_hz, T, stft,
         log_mag, d_cos, d_sin, f_cos, f_sin, noise_log_mag,
@@ -179,7 +189,9 @@ HOST_EXPORT void host_v5_wide_post(
     const float* exc_hi, int exc_hi_len,
     const float* probe_lm, const float* probe_elm, const float* probe_nlm,
     const float* n_wb, int n_wb_len,
-    const float* low_creak_probe_lm, float* out_wav
+    const float* low_creak_probe_lm,
+    int asp_tilt_in_harm, double valley_guard_scale, double runtime_lh_vtln_scale,
+    float* out_wav
 ) {
     voxfigura::V5ExcitationStft stft;
     stft.frames = frames;
@@ -188,6 +200,9 @@ HOST_EXPORT void host_v5_wide_post(
     stft.excUCos.assign(exc_cos, exc_cos + total);
     stft.excUSin.assign(exc_sin, exc_sin + total);
     voxfigura::V5NsfParams params;
+    params.aspTiltInHarm = asp_tilt_in_harm != 0;
+    params.valleyGuardScale = valley_guard_scale;
+    params.runtimeLhVtlnScale = runtime_lh_vtln_scale;
     auto wav = voxfigura::synthesizeTract2VoxV5WidePost(
         m33_norm, f0_hz, voiced, T, stft,
         log_mag, d_cos, d_sin, f_cos, f_sin, noise_log_mag,
@@ -324,15 +339,15 @@ def setup_ctypes(lib: C.CDLL) -> None:
     lib.host_qta_baseline_50hz.argtypes = [f32p, C.c_int, u8p, f32p]
     lib.host_qta_filter_50_to_200.argtypes = [f32p, C.c_int, C.c_int, f32p]
     lib.host_generate_v5_noise_pack.argtypes = [C.c_int, C.c_uint32, f32p, f32p, f32p]
-    lib.host_v5_pre_stft.argtypes = [f32p, f32p, f32p, C.c_int, C.c_uint32, C.c_int, f32p, f32p, f32p, f32p, C.c_void_p]
+    lib.host_v5_pre_stft.argtypes = [f32p, f32p, f32p, C.c_int, C.c_uint32, C.c_int, C.c_int, C.c_double, C.c_double, f32p, f32p, f32p, f32p, C.c_void_p]
     lib.host_v5_pre_stft.restype = C.c_int
     lib.host_build_low_creak_probe.argtypes = [f32p, f32p, f32p, C.c_int, f32p, f32p]
-    lib.host_build_high_f0_probe.argtypes = [f32p, f32p, f32p, C.c_int, f32p]
+    lib.host_build_high_f0_probe.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p]
     lib.host_apply_low_f0_anchor.argtypes = [f32p, f32p, f32p, f32p, C.c_int, C.c_int, f32p]
     lib.host_apply_v5_noise_spike_guard_24k.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p]
     lib.host_compute_high_f0_consonant_gates.argtypes = [f32p, f32p, f64p, C.c_int, f32p, f32p]
-    lib.host_v5_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p]
-    lib.host_v5_wide_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p, f32p, f32p, f32p, C.c_int, C.c_void_p, f32p]
+    lib.host_v5_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, C.c_int, C.c_double, C.c_double, f32p]
+    lib.host_v5_wide_post.argtypes = [f32p, f32p, f32p, C.c_int, C.c_int, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, f32p, C.c_int, f32p, f32p, f32p, f32p, C.c_int, C.c_void_p, C.c_int, C.c_double, C.c_double, f32p]
     lib.host_phonation_morph.argtypes = [f32p, f32p, f32p, C.c_int, C.c_void_p, C.c_int, f64p, f64p, f32p, f32p, f32p, f32p]
 
     lib.p0_open.argtypes = [C.c_char_p]
@@ -466,6 +481,9 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
     cases.append(("Case E HighF0 CV Consonants", pE, f0E, vE, True))
 
     seed = 20261122
+    asp_tilt_flag = int(bool(nsf_params.get("asp_tilt_in_harm", True)))
+    valley_scale = float(nsf_params.get("valley_guard_scale", 1.0))
+    lh_vtln_scale = float(nsf_params.get("runtime_lh_vtln_scale", 1.0))
     spk_norm = spk / max(float(np.linalg.norm(spk)), 1e-6)
     L = T * 480
 
@@ -483,7 +501,7 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
         exc_hi = np.empty(L, dtype=np.float32) if wideband else None
 
         f_ret = lib.host_v5_pre_stft(
-            m33_norm, f0, v, T, seed, int(wideband),
+            m33_norm, f0, v, T, seed, int(wideband), asp_tilt_flag, valley_scale, lh_vtln_scale,
             exc_lm, exc_cos, exc_sin, n_wb2,
             exc_hi.ctypes.data if exc_hi is not None else 0
         )
@@ -513,7 +531,7 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
             lib.host_build_low_creak_probe(m33_norm, f0, v, T, lp_norm, lp_f0)
             lp_exc_lm = np.empty((513, F), dtype=np.float32)
             lp_cos = np.empty_like(lp_exc_lm); lp_sin = np.empty_like(lp_exc_lm); lp_nwb = np.empty(L, dtype=np.float32)
-            lib.host_v5_pre_stft(lp_norm, lp_f0, v, T, seed, 0, lp_exc_lm, lp_cos, lp_sin, lp_nwb, 0)
+            lib.host_v5_pre_stft(lp_norm, lp_f0, v, T, seed, 0, asp_tilt_flag, valley_scale, lh_vtln_scale, lp_exc_lm, lp_cos, lp_sin, lp_nwb, 0)
             low_probe_lm = np.ascontiguousarray(sess.run(["log_mag"], {
                 "m33_norm": lp_norm[None, :, :], "f0_hz": lp_f0[None, :], "voiced": v[None, :],
                 "spk_emb": spk_norm[None, :], "exc_log_mag": lp_exc_lm[None, :, :],
@@ -527,15 +545,16 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
                 lib.host_apply_low_f0_anchor(lm0, low_probe_lm, f0, v, T, F, lm_use)
             lib.host_v5_post(
                 m33_norm, v, f0, T, F, exc_lm, exc_cos, exc_sin,
-                lm_use, dc0, ds0, fc0, fs0, nlm0, n_wb2, L, cpp_wav
+                lm_use, dc0, ds0, fc0, fs0, nlm0, n_wb2, L,
+                asp_tilt_flag, valley_scale, lh_vtln_scale, cpp_wav
             )
         else:
             p_norm = np.empty_like(m33_norm)
-            lib.host_build_high_f0_probe(m33_norm, f0, v, T, p_norm)
+            lib.host_build_high_f0_probe(m33_norm, f0, v, T, asp_tilt_flag, p_norm)
             p_f0 = np.full(T, 240.0, dtype=np.float32)
             p_elm = np.empty((513, F), dtype=np.float32)
             p_cos = np.empty_like(p_elm); p_sin = np.empty_like(p_elm); p_nwb = np.empty(L, dtype=np.float32)
-            lib.host_v5_pre_stft(p_norm, p_f0, v, T, seed, 0, p_elm, p_cos, p_sin, p_nwb, 0)
+            lib.host_v5_pre_stft(p_norm, p_f0, v, T, seed, 0, asp_tilt_flag, valley_scale, lh_vtln_scale, p_elm, p_cos, p_sin, p_nwb, 0)
             p_lm_o, p_nlm_o = sess.run(["log_mag", "noise_log_mag"], {
                 "m33_norm": p_norm[None, :, :], "f0_hz": p_f0[None, :], "voiced": v[None, :],
                 "spk_emb": spk_norm[None, :], "exc_log_mag": p_elm[None, :, :],
@@ -544,7 +563,8 @@ def verify_v5_vocoder(lib: C.CDLL) -> None:
                 m33_norm, f0, v, T, F, exc_lm, exc_cos, exc_sin,
                 lm0, dc0, ds0, fc0, fs0, nlm0, exc_hi, L,
                 np.ascontiguousarray(p_lm_o[0]), p_elm, np.ascontiguousarray(p_nlm_o[0]),
-                n_wb2, L, low_probe_lm.ctypes.data if low_probe_lm is not None else 0, cpp_wav
+                n_wb2, L, low_probe_lm.ctypes.data if low_probe_lm is not None else 0,
+                asp_tilt_flag, valley_scale, lh_vtln_scale, cpp_wav
             )
 
         # Compare against Python m33_onnx_runtime.py using the EXACT same noise pack

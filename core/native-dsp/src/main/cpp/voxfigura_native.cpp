@@ -90,6 +90,10 @@ voxfigura::V5NsfParams sanitizeNsfParams(voxfigura::V5NsfParams p) {
     if (!std::isfinite(p.jitDp)) p.jitDp = 0.036;
     if (!std::isfinite(p.jitRescue)) p.jitRescue = 0.048;
     if (!std::isfinite(p.jitCap)) p.jitCap = 0.09;
+    if (!std::isfinite(p.valleyGuardScale)) p.valleyGuardScale = 1.0;
+    p.valleyGuardScale = std::max(0.0, std::min(2.0, p.valleyGuardScale));
+    if (!std::isfinite(p.runtimeLhVtlnScale)) p.runtimeLhVtlnScale = 1.0;
+    p.runtimeLhVtlnScale = std::max(0.0, std::min(2.0, p.runtimeLhVtlnScale));
     return p;
 }
 
@@ -98,8 +102,9 @@ voxfigura::V5NsfParams parseNsfParams(JNIEnv* env, jdoubleArray arr) {
     if (arr == nullptr) return sanitizeNsfParams(p);
     const jsize len = env->GetArrayLength(arr);
     if (len < 12) return sanitizeNsfParams(p);
-    std::array<jdouble, 12> buf{};
-    env->GetDoubleArrayRegion(arr, 0, 12, buf.data());
+    std::array<jdouble, 15> buf{};
+    const jsize copyLen = std::min<jsize>(len, 15);
+    env->GetDoubleArrayRegion(arr, 0, copyLen, buf.data());
     auto finiteToInt = [](double v, int fallback) -> int {
         if (!std::isfinite(v) || v < static_cast<double>(std::numeric_limits<int>::min()) ||
             v > static_cast<double>(std::numeric_limits<int>::max())) {
@@ -119,6 +124,11 @@ voxfigura::V5NsfParams parseNsfParams(JNIEnv* env, jdoubleArray arr) {
     p.jitDp = buf[9];
     p.jitRescue = buf[10];
     p.jitCap = buf[11];
+    if (copyLen >= 15) {
+        p.aspTiltInHarm = buf[12] > 0.5;
+        p.valleyGuardScale = buf[13];
+        p.runtimeLhVtlnScale = buf[14];
+    }
     return sanitizeNsfParams(p);
 }
 
@@ -447,7 +457,8 @@ Java_com_voxfigura_android_core_nativedsp_NativeDspBridge_nativeBuildHighF0Modal
     jobject,
     jfloatArray m33NormArr,
     jfloatArray f0HzArr,
-    jfloatArray voicedArr
+    jfloatArray voicedArr,
+    jdoubleArray paramsArr
 ) {
     return jniSafe(env, [&]() -> jfloatArray {
         if (m33NormArr == nullptr || f0HzArr == nullptr || voicedArr == nullptr) {
@@ -462,7 +473,8 @@ Java_com_voxfigura_android_core_nativedsp_NativeDspBridge_nativeBuildHighF0Modal
         const std::vector<float> m33Norm = readFloatArray(env, m33NormArr);
         const std::vector<float> f0Hz = readFloatArray(env, f0HzArr);
         const std::vector<float> voiced = readFloatArray(env, voicedArr);
-        return makeFloatArray(env, voxfigura::buildHighF0ModalProbeM33Norm(m33Norm.data(), f0Hz.data(), voiced.data(), static_cast<int>(T)));
+        const voxfigura::V5NsfParams params = parseNsfParams(env, paramsArr);
+        return makeFloatArray(env, voxfigura::buildHighF0ModalProbeM33Norm(m33Norm.data(), f0Hz.data(), voiced.data(), static_cast<int>(T), params));
     }, nullptr);
 }
 

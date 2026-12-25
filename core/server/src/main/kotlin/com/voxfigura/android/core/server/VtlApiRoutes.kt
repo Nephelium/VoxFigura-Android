@@ -976,6 +976,8 @@ internal fun Route.registerVtlApiRoutes(
             hasSegmentEdits = hasSegmentEdits,
             timbreAnchor = timbreAnchor,
             synthMode = synthMode,
+            isSinging = obj["is_singing"].booleanOrNull() ?: false,
+            pitchAuthored = obj["pitch_authored"].booleanOrNull() ?: false,
         )
         val solved = withContext(heavyDispatcher) {
             synthesisPipeline.solveAnnotationTrajectory(req)

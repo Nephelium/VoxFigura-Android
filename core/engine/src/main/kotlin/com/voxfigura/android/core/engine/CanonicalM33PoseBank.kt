@@ -90,6 +90,9 @@ private data class V5NsfParamsJson(
     @SerialName("jit_dp") val jitDp: Double = 0.036,
     @SerialName("jit_rescue") val jitRescue: Double = 0.048,
     @SerialName("jit_cap") val jitCap: Double = 0.09,
+    @SerialName("asp_tilt_in_harm") val aspTiltInHarm: Boolean = true,
+    @SerialName("valley_guard_scale") val valleyGuardScale: Double = 1.0,
+    @SerialName("runtime_lh_vtln_scale") val runtimeLhVtlnScale: Double = 1.0,
 )
 
 internal class LoadedPoseBank(
@@ -177,6 +180,9 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
                     jitDp = p.jitDp,
                     jitRescue = p.jitRescue,
                     jitCap = p.jitCap,
+                    aspTiltInHarm = p.aspTiltInHarm,
+                    valleyGuardScale = p.valleyGuardScale,
+                    runtimeLhVtlnScale = p.runtimeLhVtlnScale,
                 ).also { nsfCache = it }
             }
         }
@@ -253,24 +259,12 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
 
     suspend fun isExactCanonicalSymbol(symbol: String): Boolean {
         val bank = ensurePoseBank()
-        val sRaw = IpaPhonetics32.canonicalizeIpaLookup(symbol.trim())
-        if (sRaw.isEmpty() || sRaw.lowercase() in setOf("sil", "sp", "pau", "<blank>")) return true
-        val poses = bank.posesNorm
-        if (sRaw in poses) return true
-        val sNfc = IpaPhonetics32.nfc(sRaw)
-        if (sNfc in poses) return true
-        val sClean = IpaPhonetics32.cleanM33LookupKey(sRaw)
-        if (sClean in poses) return true
-        val aliased = IpaPhonetics32.M33_LOOKUP_ALIASES[sClean]
-        if (aliased != null && aliased in poses) return true
-        val ignored = IpaPhonetics32.computeIgnoredDiacritics(sClean)
-        if (ignored.isNotEmpty()) {
-            val sValid = IpaPhonetics32.stripIgnoredDiacriticsNfc(sClean, ignored)
-            if (sValid in poses) return true
-            val aliasedV = IpaPhonetics32.M33_LOOKUP_ALIASES[sValid]
-            if (aliasedV != null && aliasedV in poses) return true
-        }
-        return false
+        return isExactCanonicalSymbolSync(bank, symbol)
+    }
+
+    suspend fun canonicalChecker(): (String) -> Boolean {
+        val bank = ensurePoseBank()
+        return { sym -> isExactCanonicalSymbolSync(bank, sym) }
     }
 
     suspend fun lookupDynamicTemplate(symbol: String): DynamicM33Template? {
@@ -299,6 +293,27 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
 
     companion object {
         private val bankJson = Json { ignoreUnknownKeys = true }
+
+        internal fun isExactCanonicalSymbolSync(bank: LoadedPoseBank, symbol: String): Boolean {
+            val sRaw = IpaPhonetics32.canonicalizeIpaLookup(symbol.trim())
+            if (sRaw.isEmpty() || sRaw.lowercase() in setOf("sil", "sp", "pau", "<blank>")) return true
+            val poses = bank.posesNorm
+            if (sRaw in poses) return true
+            val sNfc = IpaPhonetics32.nfc(sRaw)
+            if (sNfc in poses) return true
+            val sClean = IpaPhonetics32.cleanM33LookupKey(sRaw)
+            if (sClean in poses) return true
+            val aliased = IpaPhonetics32.M33_LOOKUP_ALIASES[sClean]
+            if (aliased != null && aliased in poses) return true
+            val ignored = IpaPhonetics32.computeIgnoredDiacritics(sClean)
+            if (ignored.isNotEmpty()) {
+                val sValid = IpaPhonetics32.stripIgnoredDiacriticsNfc(sClean, ignored)
+                if (sValid in poses) return true
+                val aliasedV = IpaPhonetics32.M33_LOOKUP_ALIASES[sValid]
+                if (aliasedV != null && aliasedV in poses) return true
+            }
+            return false
+        }
 
         internal fun loadPoseBankFromJson(rawJson: String): LoadedPoseBank {
             val parsed = bankJson.decodeFromString<CanonicalPoseBankJson>(rawJson)
@@ -330,14 +345,90 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
         }
         val sNfc = IpaPhonetics32.nfc(sRaw)
         val sClean = IpaPhonetics32.cleanM33LookupKey(sRaw)
+        val vaInfo = IpaPhonetics32.classifyVoicedAspiration(sClean)
 
         if (isClosure) {
+            if (vaInfo != null) {
+                val vaBase = vaInfo.base
+                var baseClHit = bank.closurePosesNorm[vaBase]
+                    ?: IpaPhonetics32.M33_LOOKUP_ALIASES[vaBase]?.let { bank.closurePosesNorm[it] }
+                if (baseClHit == null) {
+                    for (cand in listOf(sRaw, sNfc, sClean, IpaPhonetics32.M33_LOOKUP_ALIASES[sClean].orEmpty())) {
+                        if (cand.isNotEmpty()) {
+                            bank.closurePosesNorm[cand]?.let { baseClHit = it; break }
+                        }
+                    }
+                }
+                if (baseClHit == null) {
+                    baseClHit = bank.posesNorm[vaBase]
+                }
+                if (baseClHit != null) {
+                    var clPhys = M33Contract.denormalizeM33(baseClHit!!)
+                    val nonAspSym = IpaPhonetics32.nfc(
+                        buildString(vaInfo.sNfd.length) {
+                            for (ch in vaInfo.sNfd) {
+                                if (ch != 'ʱ' && ch != 'ʰ' && ch != '\u0324') append(ch)
+                            }
+                        },
+                    )
+                    if (nonAspSym.isNotEmpty() && nonAspSym != vaBase) {
+                        clPhys = IpaPhonetics32.applyDiacriticsToPhys33(clPhys, nonAspSym)
+                    }
+                    if (vaInfo.isTrueVoiced) {
+                        clPhys[20] = clPhys[20].coerceIn(700.0f, 860.0f)
+                        clPhys[21] = min(clPhys[21], 0.048f)
+                        clPhys[22] = min(clPhys[22], 0.048f)
+                        clPhys[23] = min(clPhys[23], 0.022f)
+                        clPhys[25] = clPhys[25].coerceIn(0.58f, 0.78f)
+                        clPhys[26] = min(clPhys[26], 3.0f)
+                        clPhys[30] = min(clPhys[30], 0.04f)
+                        clPhys[32] = min(clPhys[32], 1.0f)
+                        clPhys[19] -= 0.10f
+                    } else {
+                        clPhys[25] = min(clPhys[25], -0.10f)
+                        clPhys[26] = min(clPhys[26], 2.0f)
+                        clPhys[30] = min(clPhys[30], 0.03f)
+                        clPhys[32] = min(clPhys[32], 0.5f)
+                    }
+                    for (j in 0 until 33) clPhys[j] = clPhys[j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
+                    return M33Contract.normalizeM33(clPhys)
+                }
+            }
+            val canonicalClKey = IpaPhonetics32.M33_LOOKUP_ALIASES[sClean] ?: sClean
+            val recomposeClSym = when {
+                canonicalClKey in IpaPhonetics32.M33_RECOMPOSE_CLOSURE_FROM_BASE -> canonicalClKey
+                sClean in IpaPhonetics32.M33_RECOMPOSE_CLOSURE_FROM_BASE -> sClean
+                else -> ""
+            }
+            if (recomposeClSym.isNotEmpty()) {
+                val clBase = IpaPhonetics32.stripIpaDiacritics(recomposeClSym)
+                val baseClHit = bank.closurePosesNorm[clBase]
+                    ?: IpaPhonetics32.M33_LOOKUP_ALIASES[clBase]?.let { bank.closurePosesNorm[it] }
+                if (baseClHit != null) {
+                    val basePhys = M33Contract.denormalizeM33(baseClHit)
+                    val modPhys = IpaPhonetics32.applyDiacriticsToPhys33(basePhys, recomposeClSym)
+                    System.arraycopy(basePhys, 20, modPhys, 20, 13)
+                    modPhys[25] = min(modPhys[25], -0.15f)
+                    return M33Contract.normalizeM33(modPhys)
+                }
+            }
             for (cand in listOf(sRaw, sNfc, sClean, IpaPhonetics32.M33_LOOKUP_ALIASES[sClean].orEmpty())) {
                 if (cand.isNotEmpty()) bank.closurePosesNorm[cand]?.let { return it.copyOf() }
             }
         } else if (isAspiration) {
             for (cand in listOf(sRaw, sNfc, sClean, IpaPhonetics32.M33_LOOKUP_ALIASES[sClean].orEmpty())) {
-                if (cand.isNotEmpty()) bank.aspirationPosesNorm[cand]?.let { return it.copyOf() }
+                if (cand.isNotEmpty()) {
+                    bank.aspirationPosesNorm[cand]?.let { aspHit ->
+                        if (vaInfo != null) {
+                            val aspPhys = M33Contract.denormalizeM33(aspHit)
+                            for (k in 0 until 13) aspPhys[20 + k] = IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13[k]
+                            aspPhys[19] -= 0.12f
+                            for (j in 0 until 33) aspPhys[j] = aspPhys[j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
+                            return M33Contract.normalizeM33(aspPhys)
+                        }
+                        return aspHit.copyOf()
+                    }
+                }
             }
         }
 
@@ -462,6 +553,12 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
                 if (calibrated) {
                     return M33Contract.normalizeM33(phys)
                 }
+            } else if (!isClosure && vaInfo != null) {
+                val phys = M33Contract.denormalizeM33(directHit)
+                for (k in 0 until 13) phys[20 + k] = IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13[k]
+                phys[19] -= 0.12f
+                for (j in 0 until 33) phys[j] = phys[j].coerceIn(M33Contract.M33_MIN[j], M33Contract.M33_MAX[j])
+                return M33Contract.normalizeM33(phys)
             }
             return directHit.copyOf()
         }
@@ -571,8 +668,17 @@ class CanonicalM33PoseBank(private val packManager: PackManager) {
         }
         if (baseHit != null) {
             if (base != sClean) {
-                val phys = M33Contract.denormalizeM33(baseHit)
-                val modded = IpaPhonetics32.applyDiacriticsToPhys33(phys, sClean)
+                val basePhys = M33Contract.denormalizeM33(baseHit)
+                val modded = IpaPhonetics32.applyDiacriticsToPhys33(basePhys, sClean)
+                if (vaInfo != null) {
+                    val vaSrc = when {
+                        isAspiration -> IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13
+                        vaInfo.isAffricate -> IpaPhonetics32.CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13
+                        else -> IpaPhonetics32.CALIBRATED_VOICED_ASP_SOURCE13
+                    }
+                    for (k in 0 until 13) modded[20 + k] = vaSrc[k]
+                    modded[19] = (basePhys[19] - 0.12f).coerceIn(M33Contract.M33_MIN[19], M33Contract.M33_MAX[19])
+                }
                 return M33Contract.normalizeM33(modded)
             }
             return baseHit.copyOf()

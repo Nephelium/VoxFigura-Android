@@ -298,6 +298,40 @@ class IpaPhonetics32Test {
     fun extendedModifiersAndCreakyToneStrippingMatchUpstream() {
         // Creaky/breathy marks attached directly to Chao tone letters strip cleanly without corrupting vowel phonation
         assertEquals("ɜ", IpaPhonetics32.stripIpaToneMarks("ɜ˨˩\u0330"))
+        // Labial-palatalized ᶣ sets both rounded and place_palatal, and conflicts with less-rounded (̜)
+        val (thq, thqOk) = IpaPhonetics32.ipaToPhonFeatures32Checked("tᶣ")
+        assertTrue(thqOk)
+        assertEquals(1f, thq[19], 1e-5f)
+        assertTrue(thq[7] >= 0.7f)
+        val ignHq = IpaPhonetics32.computeIgnoredDiacritics("tᶣ\u031c")
+        assertTrue('ᶣ' in ignHq && '\u031c' in ignHq)
+
+        // Rhotacized ʴ matches ˞ on retroflex feature & organ mask
+        val (ar, arOk) = IpaPhonetics32.ipaToPhonFeatures32Checked("aʴ")
+        assertTrue(arOk)
+        assertTrue(ar[6] >= 0.85f)
+        val maskAr = IpaPhonetics32.computeM33OrganMask20("aʴ")
+        assertTrue(maskAr[10] >= 0.88f && maskAr[11] >= 0.88f)
+
+        // Unknown extIPA combining Mn mark strips safely without degrading base consonant to schwa
+        val (pExt, pExtOk) = IpaPhonetics32.ipaToPhonFeatures32Checked("p\u034a")
+        assertTrue(pExtOk)
+        assertEquals(1f, pExt[2], 1e-5f) // is_consonant
+        assertEquals(1f, pExt[3], 1e-5f) // place_labial
+
+        // Vowel centralization targets M33 [ə] center & back-low RTR attenuates native TRX/TRY/LH
+        val highFront = M33Contract.M33_NEUTRAL.copyOf().apply { this[8] = 2.099f; this[12] = 3.320f }
+        val cent = IpaPhonetics32.applyDiacriticsToPhys33(highFront, "i\u0308")
+        assertEquals(2.099f + 0.40f * (0.099f - 2.099f), cent[8], 1e-4f)
+        assertEquals(3.320f + 0.30f * (2.320f - 3.320f), cent[12], 1e-4f)
+
+        val lowBack = M33Contract.M33_NEUTRAL.copyOf().apply { this[8] = -0.50f; this[9] = -2.35f }
+        val rtrLow = IpaPhonetics32.applyDiacriticsToPhys33(lowBack, "ɑ\u0319")
+        assertEquals(lowBack[17] - 0.45f * 0.25f, rtrLow[17], 1e-4f)
+        assertEquals(lowBack[19] + 0.12f * 0.25f, rtrLow[19], 1e-4f)
+        assertTrue("kʷ" in IpaPhonetics32.M33_RECOMPOSE_CLOSURE_FROM_BASE)
+        assertTrue("qʷ" in IpaPhonetics32.M33_RECOMPOSE_CLOSURE_FROM_BASE)
+
         assertEquals("o", IpaPhonetics32.stripIpaToneMarks("o˥\u0324"))
         assertEquals("a\u0330", IpaPhonetics32.stripIpaToneMarks("a\u0330"))
         assertEquals("o\u0324", IpaPhonetics32.stripIpaToneMarks("o\u0324"))

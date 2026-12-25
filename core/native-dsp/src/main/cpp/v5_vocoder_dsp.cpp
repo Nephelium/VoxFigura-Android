@@ -670,7 +670,8 @@ std::vector<float> synthesizeGlottisNsfV4_24k(
         const double p1 = kTwoPi * (phaseAcc - std::floor(phaseAcc));
         s1[idx] = std::sin(p1);
         c1[idx] = std::cos(p1);
-        tiltSlope[idx] = clampD(0.042 + 0.080 * regUp[idx] + 0.085 * aspUp[idx] - 0.028 * skewUp[idx], 0.015, 0.24);
+        const double aspTiltTerm = params.aspTiltInHarm ? (0.085 * aspUp[idx]) : 0.0;
+        tiltSlope[idx] = clampD(0.042 + 0.080 * regUp[idx] + aspTiltTerm - 0.028 * skewUp[idx], 0.015, 0.24);
     }
 
     const int nHarm = params.nHarmonics;
@@ -837,8 +838,10 @@ V5WidebandExc synthesizeWidebandGlottisExcV5_24k(
         const double raDrive = clampD((ra + 0.25) / 1.25, 0.0, 1.0);
         const double caPhys = (m33Norm[base + 23] + 1.0) * 0.5 * caRange + static_cast<double>(kM33Min[23]);
         const double aspPhys = asp * aspRange + static_cast<double>(kM33Min[30]);
-        const double expBreath = clampD((aspPhys - 0.42) / 0.18, 0.0, 1.0)
-            * clampD((caPhys - 0.045) / 0.025, 0.0, 1.0);
+        const double caBreath = clampD((caPhys - 0.045) / 0.025, 0.0, 1.0);
+        const double expBreath = params.aspTiltInHarm
+            ? clampD((aspPhys - 0.42) / 0.18, 0.0, 1.0) * caBreath
+            : caBreath;
         const double hiRaU = clampD((f0Filled[static_cast<size_t>(t)] - kHighF0XoverLo) / (kHighF0XoverHi - kHighF0XoverLo), 0.0, 1.0);
         const double hiRaW = 0.5 * (1.0 - std::cos(kPi * hiRaU)) * (1.0 - expBreath);
         const double raDriveHi = (1.0 - hiRaW) * raDrive + hiRaW * std::max(raDrive, 0.85);
@@ -944,7 +947,8 @@ V5WidebandExc synthesizeWidebandGlottisExcV5_24k(
         const double p1 = kTwoPi * (phaseAcc - std::floor(phaseAcc));
         s1[idx] = std::sin(p1);
         c1[idx] = std::cos(p1);
-        const double tb = clampD(0.042 + 0.080 * regUp[idx] + 0.085 * aspUp[idx] - 0.028 * skewUp[idx], 0.015, 0.24);
+        const double aspTiltTerm = params.aspTiltInHarm ? (0.085 * aspUp[idx]) : 0.0;
+        const double tb = clampD(0.042 + 0.080 * regUp[idx] + aspTiltTerm - 0.028 * skewUp[idx], 0.015, 0.24);
         tiltBase[idx] = tb;
         tiltHi[idx] = tb + 0.15 * clampD((f - 780.0) / 1400.0, 0.0, 1.0);
     }
@@ -1409,11 +1413,13 @@ std::vector<float> applyMidHighF0HarmonicValleyGuard24k(
     const float* f0Hz,
     const float* voiced,
     int T,
-    int frames
+    int frames,
+    const V5NsfParams& params
 ) {
     const size_t total = static_cast<size_t>(kV5NBins) * static_cast<size_t>(std::max(0, frames));
     std::vector<float> out(lmV5, lmV5 + total);
-    if (frames <= 0 || T <= 0) return out;
+    const double valleyGuardScale = clampD(params.valleyGuardScale, 0.0, 2.0);
+    if (frames <= 0 || T <= 0 || valleyGuardScale <= 1e-4) return out;
 
     bool anyCandidate = false;
     for (int t = 0; t < T; ++t) {
@@ -1446,7 +1452,10 @@ std::vector<float> applyMidHighF0HarmonicValleyGuard24k(
         const double uF0 = clampD((f0100[idx] - kMidHighValleyGuardLo) / spanHz, 0.0, 1.0);
         const double wF0 = 0.5 * (1.0 - std::cos(kPi * uF0));
         const double wV = clampD((v100[idx] - 0.35) / 0.35, 0.0, 1.0);
-        const double wClean = clampD((0.32 - asp100[idx]) / 0.16, 0.0, 1.0) * clampD((0.25 - dp100[idx]) / 0.15, 0.0, 1.0);
+        const double dpClean = clampD((0.25 - dp100[idx]) / 0.15, 0.0, 1.0);
+        const double wClean = params.aspTiltInHarm
+            ? (clampD((0.32 - asp100[idx]) / 0.16, 0.0, 1.0) * dpClean)
+            : dpClean;
         const double wf = wF0 * wV * wClean;
         wFrame[idx] = wf;
         if (wf > 1e-4) anyActive = true;
@@ -1478,7 +1487,7 @@ std::vector<float> applyMidHighF0HarmonicValleyGuard24k(
             if (drop > 1.8) {
                 const double valleyW = clampD((drop - 1.8) / 2.2, 0.0, 1.0);
                 out[idx] = static_cast<float>(
-                    static_cast<double>(lmV5[idx]) - kMidHighValleyGuardMaxAtten * valleyW * fw * wf
+                    static_cast<double>(lmV5[idx]) - (kMidHighValleyGuardMaxAtten * valleyGuardScale) * valleyW * fw * wf
                 );
             }
         }
@@ -1569,7 +1578,8 @@ std::vector<float> buildHighF0ModalProbeM33Norm(
     const float* m33Norm,
     const float* f0Hz,
     const float* voiced,
-    int T
+    int T,
+    const V5NsfParams& params
 ) {
     std::vector<float> phys(static_cast<size_t>(T) * 33);
     denormalizeM33Flat(m33Norm, T, phys.data());
@@ -1580,13 +1590,18 @@ std::vector<float> buildHighF0ModalProbeM33Norm(
         const size_t base = static_cast<size_t>(t) * 33;
         const double asp = static_cast<double>(phys[base + 30]);
         const double ca = static_cast<double>(phys[base + 23]);
-        const double expBreath = clampD((asp - 0.42) / 0.18, 0.0, 1.0) * clampD((ca - 0.045) / 0.025, 0.0, 1.0);
+        const double caBreath = clampD((ca - 0.045) / 0.025, 0.0, 1.0);
+        const double expBreath = params.aspTiltInHarm
+            ? (clampD((asp - 0.42) / 0.18, 0.0, 1.0) * caBreath)
+            : caBreath;
         const double pw = pW * clampD(voiced[t], 0.0, 1.0) * (1.0 - expBreath);
         if (pw <= 1e-4) continue;
         phys[base + 25] = static_cast<float>((1.0 - pw) * phys[base + 25] + pw * std::max(static_cast<double>(phys[base + 25]), 0.90));
         phys[base + 23] = static_cast<float>((1.0 - pw) * phys[base + 23] + pw * std::min(static_cast<double>(phys[base + 23]), 0.022));
         phys[base + 29] = static_cast<float>((1.0 - pw) * phys[base + 29] + pw * std::min(static_cast<double>(phys[base + 29]), 0.08));
-        phys[base + 30] = static_cast<float>((1.0 - pw) * phys[base + 30] + pw * std::min(static_cast<double>(phys[base + 30]), 0.032));
+        if (params.aspTiltInHarm) {
+            phys[base + 30] = static_cast<float>((1.0 - pw) * phys[base + 30] + pw * std::min(static_cast<double>(phys[base + 30]), 0.032));
+        }
         phys[base + 26] = static_cast<float>((1.0 - pw) * phys[base + 26] + pw * std::min(static_cast<double>(phys[base + 26]), 10.0));
         phys[base + 32] = static_cast<float>((1.0 - pw) * phys[base + 32] + pw * std::min(static_cast<double>(phys[base + 32]), 4.0));
     }
@@ -1691,11 +1706,14 @@ std::vector<float> synthesizeTract2VoxV5Post(
     std::vector<float> lmVec(logMag, logMag + totalBins);
     std::vector<float> nlmVec(noiseLogMag, noiseLogMag + totalBins);
 
+    const double lhVtlnScale = clampD(params.runtimeLhVtlnScale, 0.0, 2.0);
     bool needVtln = false;
-    for (int t = 0; t < T; ++t) {
-        if (std::abs(m33Norm[static_cast<size_t>(t) * 33 + 19]) > 0.15f) {
-            needVtln = true;
-            break;
+    if (lhVtlnScale > 1e-4) {
+        for (int t = 0; t < T; ++t) {
+            if (std::abs(m33Norm[static_cast<size_t>(t) * 33 + 19]) > 0.15f) {
+                needVtln = true;
+                break;
+            }
         }
     }
     if (needVtln && T >= 1) {
@@ -1706,14 +1724,14 @@ std::vector<float> synthesizeTract2VoxV5Post(
             const double lh = static_cast<double>(m33Norm[static_cast<size_t>(tIdx) * 33 + 19]);
             const double mag = clampD((std::abs(lh) - 0.15) / 0.85, 0.0, 1.0);
             const double lhEff = (lh >= 0.0 ? 1.0 : -1.0) * mag;
-            alphaT[static_cast<size_t>(f)] = std::exp(0.22 * lhEff);
+            alphaT[static_cast<size_t>(f)] = std::exp((0.22 * lhVtlnScale) * lhEff);
         }
         lmVec = warpLogMagVtln2d(lmVec.data(), F, alphaT.data(), 22);
         nlmVec = warpLogMagVtln2d(nlmVec.data(), F, alphaT.data(), 0);
     }
 
     if (f0HzOrNull != nullptr) {
-        lmVec = applyMidHighF0HarmonicValleyGuard24k(lmVec.data(), excStft.excLogMag.data(), m33Norm, f0HzOrNull, voiced, T, F);
+        lmVec = applyMidHighF0HarmonicValleyGuard24k(lmVec.data(), excStft.excLogMag.data(), m33Norm, f0HzOrNull, voiced, T, F, params);
     }
     nlmVec = applyV5NoiseSpikeGuard24k(nlmVec.data(), m33Norm, voiced, T, F);
 
@@ -1783,13 +1801,16 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
         : std::vector<float>(logMag, logMag + totalBins);
     std::vector<float> nlmOut(noiseLogMag, noiseLogMag + totalBins);
 
+    const double lhVtlnScale = clampD(params.runtimeLhVtlnScale, 0.0, 2.0);
     std::vector<double> alphaT;
     bool hasAlphaT = false;
     bool needVtln = false;
-    for (int t = 0; t < T; ++t) {
-        if (std::abs(m33Norm[static_cast<size_t>(t) * 33 + 19]) > 0.15f) {
-            needVtln = true;
-            break;
+    if (lhVtlnScale > 1e-4) {
+        for (int t = 0; t < T; ++t) {
+            if (std::abs(m33Norm[static_cast<size_t>(t) * 33 + 19]) > 0.15f) {
+                needVtln = true;
+                break;
+            }
         }
     }
     if (needVtln && T >= 1) {
@@ -1800,7 +1821,7 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
             const int tIdx = clampI(roundHalfToEven((static_cast<double>(f) * (T - 1)) / denom), 0, T - 1);
             const double lh = static_cast<double>(m33Norm[static_cast<size_t>(tIdx) * 33 + 19]);
             const double mag = clampD((std::abs(lh) - 0.15) / 0.85, 0.0, 1.0);
-            const double a = std::exp(0.22 * (lh >= 0.0 ? 1.0 : -1.0) * mag);
+            const double a = std::exp((0.22 * lhVtlnScale) * (lh >= 0.0 ? 1.0 : -1.0) * mag);
             alphaT[static_cast<size_t>(f)] = a;
             if (std::abs(a - 1.0) > 1e-4) anyWarp = true;
         }
@@ -1811,7 +1832,7 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
         }
     }
 
-    lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5.data(), excStft.excLogMag.data(), m33Norm, f0Hz, voiced, T, F);
+    lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5.data(), excStft.excLogMag.data(), m33Norm, f0Hz, voiced, T, F, params);
 
     std::vector<double> specRe(totalBins), specIm(totalBins);
     for (size_t idx = 0; idx < totalBins; ++idx) {
@@ -2003,7 +2024,10 @@ std::vector<float> synthesizeTract2VoxV5WidePost(
         const size_t base = static_cast<size_t>(t) * 33;
         const double aspPhys = (static_cast<double>(m33Norm[base + 30]) + 1.0) * 0.5 * aspRange + static_cast<double>(kM33Min[30]);
         const double caPhys = (static_cast<double>(m33Norm[base + 23]) + 1.0) * 0.5 * caRange + static_cast<double>(kM33Min[23]);
-        expBreath50[t] = clampD((aspPhys - 0.42) / 0.18, 0.0, 1.0) * clampD((caPhys - 0.045) / 0.025, 0.0, 1.0);
+        const double legacyBreath = clampD((aspPhys - 0.42) / 0.18, 0.0, 1.0) * clampD((caPhys - 0.045) / 0.025, 0.0, 1.0);
+        expBreath50[t] = params.aspTiltInHarm
+            ? legacyBreath
+            : std::max(legacyBreath, clampD((aspPhys - 0.25) / 0.25, 0.0, 1.0));
     }
     const std::vector<double> f0100 = interp1dAlignFalse(f0Fill.data(), T, F);
     const std::vector<double> expBreath100 = interp1dAlignFalse(expBreath50.data(), T, F);

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -215,6 +216,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableEdgeToEdge()
 
         app = application as VoxFiguraApplication
@@ -603,6 +605,12 @@ class MainActivity : ComponentActivity() {
         if (::webView.isInitialized) {
             webView.onResume()
             pushDeviceProfileToJs(force = false)
+            webView.post {
+                webView.evaluateJavascript(
+                    "if(window.__VF_ON_ANDROID_RESUME__){window.__VF_ON_ANDROID_RESUME__();}",
+                    null,
+                )
+            }
             pendingGrantedAudioRequest?.let { req ->
                 pendingGrantedAudioRequest = null
                 webView.post {

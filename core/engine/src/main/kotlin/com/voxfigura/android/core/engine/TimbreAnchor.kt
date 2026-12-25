@@ -57,7 +57,8 @@ data class Ipa2TractAnchorPrefix(
  */
 object TimbreAnchorSupport {
     const val CONTROL_TOL = 1e-6
-    const val SILENCE_TRIM_PAD_FRAMES = 10 // 200 ms @ 50 Hz
+    const val SILENCE_TRIM_PAD_FRAMES = 3 // 60 ms @ 50 Hz
+    const val MAX_TRAIL_SIL_FRAMES = 6 // 120 ms cap on anchor trailing silence so GroupNorm stats stay clean
     val M33_NORM_PR_SIL_THRESH: Float = (2.0 * 1.5 / 1600.0 - 1.0).toFloat() // PR <= 1.5 Pa in [-1, 1]
     val M33_NORM_ASPG_SIL_THRESH: Float = (2.0 * 0.05 - 1.0).toFloat() // ASP_G <= 0.05 in [-1, 1]
 

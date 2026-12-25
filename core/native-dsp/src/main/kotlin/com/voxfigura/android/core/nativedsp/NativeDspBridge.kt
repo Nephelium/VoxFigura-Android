@@ -15,6 +15,9 @@ data class V5NsfParamsNative(
     val jitDp: Double = 0.036,
     val jitRescue: Double = 0.048,
     val jitCap: Double = 0.09,
+    val aspTiltInHarm: Boolean = true,
+    val valleyGuardScale: Double = 1.0,
+    val runtimeLhVtlnScale: Double = 1.0,
 ) {
     fun toDoubleArray(): DoubleArray = doubleArrayOf(
         sr.toDouble(),
@@ -29,6 +32,9 @@ data class V5NsfParamsNative(
         jitDp,
         jitRescue,
         jitCap,
+        if (aspTiltInHarm) 1.0 else 0.0,
+        valleyGuardScale,
+        runtimeLhVtlnScale,
     )
 }
 
@@ -214,11 +220,16 @@ object NativeDspBridge {
         )
     }
 
-    fun buildHighF0ModalProbe(m33Norm: FloatArray, f0Hz: FloatArray, voiced: FloatArray): FloatArray {
+    fun buildHighF0ModalProbe(
+        m33Norm: FloatArray,
+        f0Hz: FloatArray,
+        voiced: FloatArray,
+        params: V5NsfParamsNative = V5NsfParamsNative(),
+    ): FloatArray {
         require(loaded) { "libvoxfigura_native.so is not loaded" }
         val tCount = f0Hz.size
         require(tCount > 0 && voiced.size == tCount && m33Norm.size == tCount * 33) { "Invalid high-F0 probe shapes" }
-        return nativeBuildHighF0ModalProbe(m33Norm, f0Hz, voiced)
+        return nativeBuildHighF0ModalProbe(m33Norm, f0Hz, voiced, params.toDoubleArray())
     }
 
     fun applyLowF0Anchor(
@@ -649,7 +660,7 @@ object NativeDspBridge {
     private external fun nativeQtaFilterM33_50to200(m33_50hz: FloatArray, n50: Int, targetN200: Int): FloatArray
     private external fun nativeSynthesizeV5Pre(m33Norm: FloatArray, f0Hz: FloatArray, voiced: FloatArray, params: DoubleArray, seed: Int, wideband: Boolean): FloatArray
     private external fun nativeBuildLowCreakProbe(m33Norm: FloatArray, f0Hz: FloatArray, voiced: FloatArray): FloatArray
-    private external fun nativeBuildHighF0ModalProbe(m33Norm: FloatArray, f0Hz: FloatArray, voiced: FloatArray): FloatArray
+    private external fun nativeBuildHighF0ModalProbe(m33Norm: FloatArray, f0Hz: FloatArray, voiced: FloatArray, params: DoubleArray): FloatArray
     private external fun nativeApplyLowF0Anchor(lmV5: FloatArray, lmProbe: FloatArray, f0Hz: FloatArray, voiced: FloatArray, frames: Int): FloatArray
     private external fun nativeSynthesizeV5Post(
         m33Norm: FloatArray, f0Hz: FloatArray, voiced: FloatArray,

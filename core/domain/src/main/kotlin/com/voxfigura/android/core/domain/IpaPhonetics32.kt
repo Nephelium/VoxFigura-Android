@@ -52,7 +52,7 @@ object IpaPhonetics32 {
         "\u0303\u0306\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320" +
             "\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346" +
             "\u0347\u0348\u0351\u0357" +
-            "ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ʴːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ" +
+            "ʰʱʷꟹᵝʲᶨᶣˠˤʶˀˁᵚᶤʼ˞ʴːˑˈˌⁿˡ˘˔˕˖˗˓˒˚ˬ" +
             "ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡᶹ"
         ).toSet()
 
@@ -159,9 +159,80 @@ object IpaPhonetics32 {
         "i̥", "ɯ̥̈ᵝ", "ɯ̟̥ᵝ", "ɹ̠̊ꟹ",
     ).map(::nfc).toSet()
 
+    val M33_RECOMPOSE_CLOSURE_FROM_BASE: Set<String> = setOf("kʷ", "qʷ").map(::nfc).toSet()
+
+    private val ARTICULATORY_DIACRITICS: Set<Char> = (
+        "ʷꟹᵝʲᶨᶣˠˤʶˁᵚᶤ˞ʴʼˀⁿˡ" +
+            "\u0303\u0308\u0318\u0319\u031c\u031d\u031e\u031f\u0320\u032a\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348"
+        ).toSet()
+
     val CALIBRATED_CREAKY_SOURCE13: FloatArray = floatArrayOf(
         780.0f, 0.030f, 0.028f, 0.004f, 1.58f, 0.84f, 10.0f, 0.38f, 0.24f, 0.01f, 0.00f, -0.25f, 10.5f,
     )
+
+    // Calibrated V5.1-Hybrid-TD-FIR voiced/murmured aspiration (bʱ/dʱ/ɡʱ/bʰ/dʰ/ɡʰ/dʑʱ & pʱ/b̥ʱ) 13D source vectors
+    // [PR(Pa), XB, XT, CA, LAG, RA, FL(%), DP, SKEW, REG, ASP_G, ASP_TILT, SHIM(%)].
+    val CALIBRATED_VOICED_ASP_SOURCE13: FloatArray = floatArrayOf(
+        1040.0f, 0.098f, 0.082f, 0.120f, 1.32f, 0.32f, 6.5f, 0.02f, -0.18f, 0.06f, 0.78f, 0.06f, 1.2f,
+    )
+    val CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13: FloatArray = floatArrayOf(
+        1050.0f, 0.084f, 0.070f, 0.088f, 1.22f, 0.45f, 6.0f, 0.02f, -0.10f, 0.04f, 0.56f, 0.06f, 1.0f,
+    )
+    val CALIBRATED_VOICED_ASP_CARRYOVER_SOURCE13: FloatArray = floatArrayOf(
+        980.0f, 0.086f, 0.072f, 0.102f, 1.35f, 0.42f, 6.2f, 0.02f, -0.16f, 0.05f, 0.66f, 0.05f, 1.1f,
+    )
+
+    data class VoicedAspirationInfo(
+        val base: String,
+        val isStopOrAff: Boolean,
+        val isAffricate: Boolean,
+        val isTrueVoiced: Boolean,
+        val isVoicelessMurmur: Boolean,
+        val hasDevoice: Boolean,
+        val sNfd: String,
+        val ignored: Set<Char>,
+    )
+
+    fun classifyVoicedAspiration(symbol: String): VoicedAspirationInfo? {
+        val sRaw = canonicalizeIpaLookup(symbol.trim())
+        if (sRaw.isEmpty()) return null
+        val s = nfd(canonicalizeAffricateIpa(sRaw))
+        if (!s.contains('ʱ') && !s.contains('ʰ')) return null
+        val (base, ignored) = validateIpaDiacriticsBase(s)
+        val baseInfo = classifyIpaForDiacritics(base)
+        fun act(ch: Char): Boolean = s.contains(ch) && ch !in ignored
+        val hasMurmur = act('ʱ')
+        val hasAsp = act('ʰ')
+        if (!hasMurmur && !hasAsp) return null
+        val isStopOrAff = baseInfo.isPlosiveOrAffric
+        val isAffricate = baseInfo.manner == "affricate"
+        val baseVoiced = baseInfo.voiced
+        val hasDevoice = act('\u0325') || act('\u030a')
+        val hasVoice = act('\u032c')
+        val isTrueVoiced: Boolean
+        val isVoicelessMurmur: Boolean
+        when {
+            hasMurmur -> {
+                isTrueVoiced = (baseVoiced || hasVoice) && !hasDevoice
+                isVoicelessMurmur = !isTrueVoiced
+            }
+            hasAsp && isStopOrAff && (baseVoiced || hasVoice) && !hasDevoice -> {
+                isTrueVoiced = true
+                isVoicelessMurmur = false
+            }
+            else -> return null
+        }
+        return VoicedAspirationInfo(
+            base = base,
+            isStopOrAff = isStopOrAff,
+            isAffricate = isAffricate,
+            isTrueVoiced = isTrueVoiced,
+            isVoicelessMurmur = isVoicelessMurmur,
+            hasDevoice = hasDevoice,
+            sNfd = s,
+            ignored = ignored,
+        )
+    }
 
     val M33_LOOKUP_ALIASES: Map<String, String> = mapOf(
         "g" to "ɡ", "gʲ" to "ɡʲ", "gʷ" to "ɡʷ", "gʰ" to "ɡʰ", "g̚" to "ɡ̚", "g̥" to "ɡ̥",
@@ -543,6 +614,61 @@ object IpaPhonetics32 {
             if (s.contains(k)) s = s.replace(k, v)
         }
         return s
+    }
+
+    fun decomposePrecomposedIpa(sym: String): String = canonicalizeIpaInput(sym)
+
+    fun activeArticulatoryDiacritics(symbol: String): Set<Char> {
+        val base = stripIpaDiacritics(symbol)
+        if (base.isEmpty() || base == symbol) return emptySet()
+        val ignored = computeIgnoredDiacritics(symbol)
+        val out = LinkedHashSet<Char>()
+        for (ch in extractDiacriticList(symbol)) {
+            if (ch in ARTICULATORY_DIACRITICS && ch !in ignored) out.add(ch)
+        }
+        return out
+    }
+
+    /**
+     * Returns M33 tract20 indices controlled by active orthogonal secondary diacritics
+     * (including native TRX/TRY/LH dims 17..19 for non-primary-pharyngeal symbols).
+     */
+    fun m33SecondaryDiacriticDims(activeDiacs: Set<Char>, features32: FloatArray): IntArray {
+        if (activeDiacs.isEmpty()) return IntArray(0)
+        val dims = LinkedHashSet<Int>()
+        val isPrimaryLabial = (features32.getOrElse(3) { 0f } >= 0.8f) || (features32.getOrElse(4) { 0f } >= 0.5f)
+        val isPrimaryPalatal = features32.getOrElse(7) { 0f } >= 0.8f
+        val isPrimaryVelar = features32.getOrElse(8) { 0f } >= 0.8f
+        val isPrimaryPhar = (features32.getOrElse(25) { 0f } >= 0.5f) || (features32.getOrElse(9) { 0f } >= 0.5f)
+        if ('ʷ' in activeDiacs || 'ꟹ' in activeDiacs || 'ᵝ' in activeDiacs || 'ᶣ' in activeDiacs || '\u0339' in activeDiacs || '\u031c' in activeDiacs) {
+            dims.add(4)
+            if (!isPrimaryLabial) dims.add(5)
+        }
+        if (('ʲ' in activeDiacs || 'ᶨ' in activeDiacs || 'ᶣ' in activeDiacs) && !isPrimaryPalatal) {
+            dims.add(12); dims.add(13)
+            if (!isPrimaryVelar) { dims.add(8); dims.add(9) }
+        }
+        if ('ᶤ' in activeDiacs) {
+            dims.add(8); dims.add(9); dims.add(12); dims.add(13)
+        }
+        if (('ˠ' in activeDiacs || '\u0334' in activeDiacs || 'ᵚ' in activeDiacs) && !isPrimaryVelar) {
+            dims.add(8); dims.add(9)
+            if ('\u0334' in activeDiacs) dims.add(0)
+        }
+        if ('ˤ' in activeDiacs || 'ˁ' in activeDiacs || 'ʶ' in activeDiacs || '\u0318' in activeDiacs || '\u0319' in activeDiacs) {
+            dims.add(0); dims.add(1)
+            if (!isPrimaryVelar && !isPrimaryPalatal) { dims.add(8); dims.add(9) }
+        }
+        if (!isPrimaryPhar && ('ˤ' in activeDiacs || 'ˁ' in activeDiacs || 'ʶ' in activeDiacs || '\u0318' in activeDiacs || '\u0319' in activeDiacs || '\u0334' in activeDiacs)) {
+            dims.add(17); dims.add(18); dims.add(19)
+        }
+        if ('\u0303' in activeDiacs || 'ⁿ' in activeDiacs) {
+            dims.add(6); dims.add(7)
+        }
+        if ('ˡ' in activeDiacs) {
+            dims.add(15); dims.add(16)
+        }
+        return dims.sorted().toIntArray()
     }
 
     fun canonicalizeAffricateIpa(sym: String): String {
@@ -928,7 +1054,7 @@ object IpaPhonetics32 {
 
         if (for32) {
             when {
-                act('ʷ') -> spec["rounded"] = 1f
+                act('ʷ') || act('ᶣ') -> spec["rounded"] = 1f
                 act('ꟹ') -> spec["rounded"] = max(spec["rounded"] ?: 0f, 0.75f)
                 act('\u0339') -> spec["rounded"] = max(spec["rounded"] ?: 0f, 0.65f)
                 act('ᵝ') -> {
@@ -940,7 +1066,7 @@ object IpaPhonetics32 {
             }
         } else {
             when {
-                act('ʷ') -> spec["rounded"] = 1f
+                act('ʷ') || act('ᶣ') -> spec["rounded"] = 1f
                 act('ꟹ') -> spec["rounded"] = max(spec["rounded"] ?: 0f, 0.75f)
                 act('\u0339') -> spec["rounded"] = max(spec["rounded"] ?: 0f, 1f)
                 act('ᵝ') -> {
@@ -955,7 +1081,7 @@ object IpaPhonetics32 {
         if (act('\u031c')) {
             spec["rounded"] = max(0f, (spec["rounded"] ?: 0f) - 0.5f)
         }
-        if (act('ʲ') || act('ᶨ')) spec["place_palatal"] = max(spec["place_palatal"] ?: 0f, 0.7f)
+        if (act('ʲ') || act('ᶨ') || act('ᶣ')) spec["place_palatal"] = max(spec["place_palatal"] ?: 0f, 0.7f)
         if (act('ᶤ')) spec["place_palatal"] = max(spec["place_palatal"] ?: 0f, 0.45f)
         if (act('ˠ') || act('\u0334')) {
             spec["place_velar"] = max(spec["place_velar"] ?: 0f, 0.7f)
@@ -987,7 +1113,7 @@ object IpaPhonetics32 {
         if (for32 && act('ˡ') && isPlosiveOrAffric && !isGlottalStop && !act('\u031a')) {
             spec["manner_lateral"] = max(spec["manner_lateral"] ?: 0f, 0.50f)
         }
-        if (act('˞')) spec["place_retroflex"] = max(spec["place_retroflex"] ?: 0f, 0.85f)
+        if (act('˞') || act('ʴ')) spec["place_retroflex"] = max(spec["place_retroflex"] ?: 0f, 0.85f)
 
         if (for32) {
             if (act('\u0329') || act('\u030d')) {
@@ -1235,7 +1361,18 @@ object IpaPhonetics32 {
                     if (ch !in EXTRA_STRIP_CHARS) append(ch)
                 }
             }
-            if (noAccent.isNotEmpty()) base = noAccent
+            if (noAccent.isNotEmpty() && lookupBaseSpec(noAccent, for32) != null) {
+                base = noAccent
+            } else {
+                // Strip unknown extIPA combining marks (Unicode Mn) so the base symbol never degrades to [ə]
+                val src = if (noAccent.isNotEmpty()) noAccent else base
+                val noMn = buildString(src.length) {
+                    for (ch in src) {
+                        if (Character.getType(ch) != Character.NON_SPACING_MARK.toInt()) append(ch)
+                    }
+                }
+                if (noMn.isNotEmpty()) base = noMn
+            }
         }
         if (base.isNotEmpty()) {
             lookupBaseSpec(base, for32)?.let { return applyIpaDiacritics(it, clean, for32, validate) }
@@ -1352,8 +1489,8 @@ object IpaPhonetics32 {
         if (s.contains('\u031f') && s.contains('\u0320')) ignored.addAll(listOf('\u031f', '\u0320'))
         if (s.contains('\u031d') && s.contains('\u031e')) ignored.addAll(listOf('\u031d', '\u031e'))
         if (s.contains('\u0339') && s.contains('\u031c')) ignored.addAll(listOf('\u0339', '\u031c'))
-        if (s.any { it == 'ʷ' || it == 'ꟹ' || it == 'ᵝ' } && s.contains('\u031c')) {
-            ignored.addAll(listOf('ʷ', 'ꟹ', 'ᵝ', '\u031c'))
+        if (s.any { it == 'ʷ' || it == 'ꟹ' || it == 'ᵝ' || it == 'ᶣ' } && s.contains('\u031c')) {
+            ignored.addAll(listOf('ʷ', 'ꟹ', 'ᵝ', 'ᶣ', '\u031c'))
         }
         if (s.contains('\u0318') && s.contains('\u0319')) ignored.addAll(listOf('\u0318', '\u0319'))
         if (s.contains('\u033a') && s.contains('\u033b')) ignored.addAll(listOf('\u033a', '\u033b'))
@@ -1519,7 +1656,7 @@ object IpaPhonetics32 {
             }
             val ignored = computeIgnoredDiacritics(s)
             fun act(ch: Char) = s.contains(ch) && ch !in ignored
-            if (act('ʲ') || act('ᶨ')) {
+            if (act('ʲ') || act('ᶨ') || act('ᶣ')) {
                 when {
                     labial && !coronal && !velar -> { setAll(intArrayOf(8, 9, 12, 13), 0.88f); setW(11, 0.55f) }
                     coronal -> { setAll(intArrayOf(8, 9), 0.78f); setAll(intArrayOf(12, 13), 0.88f) }
@@ -1528,12 +1665,12 @@ object IpaPhonetics32 {
                 }
             }
             if (act('ᶤ')) setAll(intArrayOf(8, 9, 12, 13), 0.82f)
-            if (act('ʷ') || act('ꟹ') || act('ᵝ') || act('\u0339') || act('\u031c')) {
+            if (act('ʷ') || act('ꟹ') || act('ᵝ') || act('ᶣ') || act('\u0339') || act('\u031c')) {
                 setW(4, if (isVowel) 0.96f else 0.94f)
                 when {
                     isVowel -> {
                         setW(5, 0.95f)
-                        if (act('ʷ') || act('ꟹ') || act('\u0339')) setW(13, 0.72f)
+                        if (act('ʷ') || act('ꟹ') || act('ᶣ') || act('\u0339')) setW(13, 0.72f)
                     }
                     labial && (isStop || isNasal) && !(isRelease && !isClosure) -> setW(5, 1.0f)
                     labial && isRelease && !isClosure -> setW(5, 0.70f)
@@ -1555,7 +1692,7 @@ object IpaPhonetics32 {
                 setW(7, if (isFric || isAffric) 0.90f else 1.0f)
                 setW(6, if (isFric || isAffric) 0.75f else 0.85f)
             }
-            if (act('˞')) {
+            if (act('˞') || act('ʴ')) {
                 setAll(intArrayOf(10, 11), if (coronal) 0.95f else 0.88f)
                 setAll(intArrayOf(12, 13), 0.85f)
             }
@@ -1612,6 +1749,8 @@ object IpaPhonetics32 {
         val isLateral = info.isLateral
         fun active(ch: Char): Boolean = s.contains(ch) && ch !in ignored
 
+        val tcx0In = phys33[8]
+        val tcy0In = phys33[9]
         val tractDeltaBase = out.copyOfRange(0, 17)
         val m = out.copyOfRange(0, 17)
         // Only compute delta over tract17 so higher M33 caps (VO/TTX/TBX) are not clipped down
@@ -1737,8 +1876,8 @@ object IpaPhonetics32 {
         if (active('\u033b')) { m[13] += 0.45f; m[12] += 0.25f; m[11] -= 0.18f }
         if (active('\u0346')) { m[2] = min(0f, m[2] + 0.20f); m[4] = max(-1f, m[4] - 0.15f); m[3] = max(m[3], -2.50f) }
         if (active('\u0347')) { m[10] = m[10] + 0.35f * (4.65f - m[10]); m[11] += 0.12f }
-        if (active('\u0308')) { m[8] += 0.40f * (0.95f - m[8]); m[12] += 0.30f * (3.00f - m[12]) }
-        if (active('\u033d')) { m[8] += 0.40f * (0.95f - m[8]); m[9] += 0.40f * (-1.70f - m[9]); m[3] += 0.35f * (-4.20f - m[3]) }
+        if (active('\u0308')) { m[8] += 0.40f * (0.099f - m[8]); m[12] += 0.30f * (2.320f - m[12]) }
+        if (active('\u033d')) { m[8] += 0.40f * (0.099f - m[8]); m[9] += 0.40f * (-1.938f - m[9]); m[3] += 0.35f * (-4.929f - m[3]) }
         if (active('\u0318')) {
             m[0] += 0.28f; m[1] -= 0.20f
             if (kind == "vowel") {
@@ -1770,8 +1909,8 @@ object IpaPhonetics32 {
             }
         }
 
-        if (active('ʷ') || active('ꟹ') || active('\u0339')) {
-            val strongW = active('ʷ')
+        if (active('ʷ') || active('ꟹ') || active('ᶣ') || active('\u0339')) {
+            val strongW = active('ʷ') || active('ᶣ')
             val openProtrude = active('ꟹ') && !strongW
             if (kind == "vowel") {
                 val lp0 = m[4]; val ld0 = m[5]; val ja0 = m[3]; val tcx0 = m[8]; val tcy0 = m[9]; val tby0 = m[13]
@@ -1849,7 +1988,7 @@ object IpaPhonetics32 {
                 m[4] -= 0.38f; m[5] += 0.22f
             }
         }
-        if (active('ʲ') || active('ᶨ')) {
+        if (active('ʲ') || active('ᶨ') || active('ᶣ')) {
             when {
                 kind == "vowel" -> {
                     val tcx0 = m[8]; val tcy0 = m[9]
@@ -1969,7 +2108,7 @@ object IpaPhonetics32 {
             }
         }
         if (active('ʶ') && !(active('ˤ') || active('ˁ'))) { m[0] = max(0.18f, m[0] - 0.18f); m[8] = max(-0.72f, m[8] - 0.32f); m[9] -= 0.08f }
-        if (active('˞')) {
+        if (active('˞') || active('ʴ')) {
             when {
                 kind == "vowel" -> {
                     m[10] = min(m[10] - 0.85f, 3.35f)
@@ -2021,7 +2160,21 @@ object IpaPhonetics32 {
 
         // Native M33 tongue-root & larynx height rules
         if (active('\u0318')) { out[17] += 0.45f; out[18] += 0.15f; out[19] -= 0.12f }
-        if (active('\u0319')) { out[17] -= 0.45f; out[18] -= 0.18f; out[19] += 0.12f }
+        if (active('\u0319')) {
+            val rtrScale = if (kind == "vowel") {
+                when {
+                    tcx0In > -0.15f -> 1.0f
+                    tcy0In < -2.25f -> 0.25f
+                    tcy0In < -2.15f -> 0.35f
+                    else -> 0.36f
+                }
+            } else {
+                1.0f
+            }
+            out[17] -= 0.45f * rtrScale
+            out[18] -= 0.18f * rtrScale
+            out[19] += 0.12f * rtrScale
+        }
         if (active('ˤ') || active('ˁ')) { out[17] -= 0.65f; out[18] -= 0.25f; out[19] += 0.18f }
         if (active('ʶ') && !(active('ˤ') || active('ˁ'))) { out[17] -= 0.40f; out[18] -= 0.14f; out[19] += 0.10f }
         if (active('ᵚ')) out[17] -= 0.18f
@@ -2067,16 +2220,29 @@ object IpaPhonetics32 {
             out[24] = max(out[24], 1.55f); out[28] = max(out[28], 0.30f); out[29] = min(out[29], 0.10f); out[30] = min(out[30], 0.04f)
         }
         if (active('\u0324') || active('ʱ') || isVoicedAspStop) {
-            val isRoundedBreathyVowel = active('\u0324') &&
-                kind == "vowel" &&
-                base in setOf("o", "u", "ɔ", "ʊ", "ø", "œ", "ɒ", "ɵ", "ʉ", "y", "ʏ", "ɶ")
-            out[21] = max(out[21], 0.075f); out[22] = max(out[22], 0.054f)
-            out[23] = max(out[23], if (isRoundedBreathyVowel) 0.095f else 0.075f)
-            out[25] = min(out[25], if (isRoundedBreathyVowel) 0.36f else 0.42f)
-            out[28] = min(out[28], -0.04f)
-            out[30] = max(out[30], if (isRoundedBreathyVowel) 0.68f else 0.52f)
-            out[31] = if (isRoundedBreathyVowel) 0.05f else 0.03f
-            if (isRoundedBreathyVowel) out[20] = max(out[20], 1060f)
+            if (active('ʱ') || isVoicedAspStop) {
+                val vaSrc = if (manner == "affricate" && !active('\u0324')) {
+                    CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13
+                } else {
+                    CALIBRATED_VOICED_ASP_SOURCE13
+                }
+                for (k in 0 until 13) out[20 + k] = vaSrc[k]
+                out[20] = max(phys33[20], vaSrc[0])
+                if (!(active('ʼ') || active('\u0319') || active('ˤ') || active('ˁ'))) {
+                    out[19] -= 0.12f
+                }
+            } else {
+                val isRoundedBreathyVowel = active('\u0324') &&
+                    kind == "vowel" &&
+                    base in setOf("o", "u", "ɔ", "ʊ", "ø", "œ", "ɒ", "ɵ", "ʉ", "y", "ʏ", "ɶ")
+                out[21] = max(out[21], 0.075f); out[22] = max(out[22], 0.054f)
+                out[23] = max(out[23], if (isRoundedBreathyVowel) 0.095f else 0.075f)
+                out[25] = min(out[25], if (isRoundedBreathyVowel) 0.36f else 0.42f)
+                out[28] = min(out[28], -0.04f)
+                out[30] = max(out[30], if (isRoundedBreathyVowel) 0.68f else 0.52f)
+                out[31] = if (isRoundedBreathyVowel) 0.05f else 0.03f
+                if (isRoundedBreathyVowel) out[20] = max(out[20], 1060f)
+            }
         }
         if (active('ˀ') && !active('\u0330') && !info.isGlottalStop) {
             out[21] = min(out[21], 0.015f); out[22] = min(out[22], 0.015f); out[23] = min(out[23], 0.006f)

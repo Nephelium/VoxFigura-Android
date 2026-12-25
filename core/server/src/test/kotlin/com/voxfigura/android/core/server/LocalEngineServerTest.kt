@@ -636,4 +636,66 @@ class LocalEngineServerTest {
             assertTrue(demoProjResp.header("Content-Type").orEmpty().startsWith("application/json"))
         }
     }
+
+    @Test
+    fun `models audio-decode route transcodes WAV and enforces max_sec and validation`() {
+        val wav1s = com.voxfigura.android.core.engine.WavCodec.encodePcm16Wav(FloatArray(16000) { 0.05f }, 16000)
+        val okResp = request(
+            method = "POST",
+            path = "/api/models/audio-decode?filename=test.wav&max_sec=2.0",
+            body = wav1s,
+            contentType = "application/octet-stream",
+        )
+        assertEquals(200, okResp.status)
+        assertTrue(okResp.header("Content-Type").orEmpty().startsWith("audio/wav"))
+        assertTrue(AudioFormatDecoder.isRiffWaveBytes(okResp.body))
+
+        val tooLong = request(
+            method = "POST",
+            path = "/api/models/audio-decode?filename=test.wav&max_sec=0.5",
+            body = wav1s,
+            contentType = "application/octet-stream",
+        )
+        assertEquals(400, tooLong.status)
+        assertEquals(
+            "audio_too_long",
+            json.parseToJsonElement(tooLong.text()).jsonObject["error"]!!.jsonObject["code"]!!.jsonPrimitive.content,
+        )
+
+        val badRange = request(
+            method = "POST",
+            path = "/api/models/audio-decode?filename=test.wav&max_sec=999",
+            body = wav1s,
+            contentType = "application/octet-stream",
+        )
+        assertEquals(400, badRange.status)
+        assertEquals(
+            "out_of_range",
+            json.parseToJsonElement(badRange.text()).jsonObject["error"]!!.jsonObject["code"]!!.jsonPrimitive.content,
+        )
+
+        val badNum = request(
+            method = "POST",
+            path = "/api/models/audio-decode?filename=test.wav&max_sec=abc",
+            body = wav1s,
+            contentType = "application/octet-stream",
+        )
+        assertEquals(400, badNum.status)
+        assertEquals(
+            "validation_error",
+            json.parseToJsonElement(badNum.text()).jsonObject["error"]!!.jsonObject["code"]!!.jsonPrimitive.content,
+        )
+
+        val shortBody = request(
+            method = "POST",
+            path = "/api/models/audio-decode?filename=empty.wav",
+            body = ByteArray(4),
+            contentType = "application/octet-stream",
+        )
+        assertEquals(400, shortBody.status)
+        assertEquals(
+            "audio_decode_failed",
+            json.parseToJsonElement(shortBody.text()).jsonObject["error"]!!.jsonObject["code"]!!.jsonPrimitive.content,
+        )
+    }
 }

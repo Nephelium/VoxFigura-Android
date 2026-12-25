@@ -5,11 +5,14 @@ import com.voxfigura.android.core.domain.M33Contract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.FloatBuffer
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class SwiftF0Result(
@@ -121,8 +124,10 @@ class SwiftF0Tracker(private val sessionManager: EngineSessionManager) {
 
         // SwiftF0 model hop is 256 samples @ 16 kHz
         val srcTimes = DoubleArray(nSrc) { (it + 0.5) * 256.0 / AudioFrontend16kImpl.SAMPLE_RATE_16K.toDouble() }
+        val hzCorrected = raw.f0Hz.copyOf()
+        correctHighOctaveDoubling(pcm16k, hzCorrected, fMinHz)
         val valid = BooleanArray(nSrc) { idx ->
-            val hz = raw.f0Hz[idx]
+            val hz = hzCorrected[idx]
             val conf = raw.confidence.getOrElse(idx) { 0f }
             hz.isFinite() && hz in fMinHz..fMaxHz && conf >= 0.45f
         }
@@ -166,7 +171,7 @@ class SwiftF0Tracker(private val sessionManager: EngineSessionManager) {
         // Drop tiny 1-2 frame isolated extreme octave-jump glitches (matching onnx_inference.py:381-399)
         val validVals = ArrayList<Float>(nSrc)
         for (i in 0 until nSrc) {
-            if (valid[i]) validVals.add(raw.f0Hz[i])
+            if (valid[i]) validVals.add(hzCorrected[i])
         }
         if (validVals.size >= 4) {
             validVals.sort()
@@ -183,7 +188,7 @@ class SwiftF0Tracker(private val sessionManager: EngineSessionManager) {
                 if (end - idx <= 2) {
                     var allOutlier = true
                     for (k in idx until end) {
-                        val v = raw.f0Hz[k]
+                        val v = hzCorrected[k]
                         if (v <= medF0 * 2.4f && v >= medF0 / 2.4f) {
                             allOutlier = false
                             break
@@ -203,9 +208,9 @@ class SwiftF0Tracker(private val sessionManager: EngineSessionManager) {
         val voicedTimes = ArrayList<Double>()
         val voicedLogF0 = ArrayList<Double>()
         for (i in 0 until nSrc) {
-            if (valid[i] && raw.f0Hz[i] > 1f) {
+            if (valid[i] && hzCorrected[i] > 1f) {
                 voicedTimes.add(srcTimes[i])
-                voicedLogF0.add(ln(raw.f0Hz[i].toDouble()))
+                voicedLogF0.add(ln(hzCorrected[i].toDouble()))
             }
         }
         if (voicedTimes.isEmpty()) {
@@ -228,7 +233,7 @@ class SwiftF0Tracker(private val sessionManager: EngineSessionManager) {
             val bestDist = kotlin.math.abs(srcTimes[nearestIdx] - timeSec)
             val isVoiced = valid[nearestIdx] && bestDist <= 0.022
             voiced50[t] = if (isVoiced) 1f else 0f
-            raw50[t] = if (isVoiced) raw.f0Hz[nearestIdx] else 0f
+            raw50[t] = if (isVoiced) hzCorrected[nearestIdx] else 0f
 
             while (vk + 1 < voicedTimes.size && voicedTimes[vk + 1] < timeSec) vk++
             val logHz = when {
@@ -244,5 +249,97 @@ class SwiftF0Tracker(private val sessionManager: EngineSessionManager) {
             interp50[t] = exp(logHz).toFloat().coerceIn(20f, 1200f)
         }
         SwiftF050HzResult(targetFrames, raw50, interp50, voiced50)
+    }
+
+    companion object {
+        private const val MODEL_HOP_SAMPLES = 256
+        private const val SR_16K = AudioFrontend16kImpl.SAMPLE_RATE_16K.toDouble()
+
+        private fun dftMagnitude(windowed: DoubleArray, freqHz: Double): Double {
+            val omega = (2.0 * Math.PI * freqHz) / SR_16K
+            var re = 0.0
+            var im = 0.0
+            for (n in windowed.indices) {
+                val angle = omega * n
+                val x = windowed[n]
+                re += x * cos(angle)
+                im -= x * sin(angle)
+            }
+            return hypot(re, im)
+        }
+
+        private fun normAutocorrLag(centered: DoubleArray, lag: Int): Double {
+            if (lag <= 0 || lag >= centered.size - 4) return 0.0
+            var num = 0.0
+            var e1 = 0.0
+            var e2 = 0.0
+            val n = centered.size - lag
+            for (i in 0 until n) {
+                val a = centered[i]
+                val b = centered[i + lag]
+                num += a * b
+                e1 += a * a
+                e2 += b * b
+            }
+            val denom = sqrt(e1 * e2)
+            return if (denom > 1e-12) num / denom else 0.0
+        }
+
+        /**
+         * Guard against SwiftF0 2x..6x harmonic octave-doubling above 600 Hz (e.g. 550 Hz -> 1102 Hz),
+         * mirroring upstream `browser-swift-pitch.worker.ts::correctHighOctaveDoubling`.
+         */
+        internal fun correctHighOctaveDoubling(samples: FloatArray, hz: FloatArray, minHz: Float) {
+            val halfWin = 512
+            for (i in hz.indices) {
+                val f = hz[i].toDouble()
+                if (!f.isFinite() || f <= 600.0) continue
+                val center = i * MODEL_HOP_SAMPLES + (MODEL_HOP_SAMPLES ushr 1)
+                val lo = max(0, center - halfWin)
+                val hi = min(samples.size, center + halfWin)
+                val len = hi - lo
+                if (len < 512) continue
+
+                var mean = 0.0
+                for (n in 0 until len) mean += samples[lo + n].toDouble()
+                mean /= len.toDouble()
+
+                val centered = DoubleArray(len)
+                val windowed = DoubleArray(len)
+                var energy = 0.0
+                val invDenom = 1.0 / (len - 1).toDouble()
+                for (n in 0 until len) {
+                    val v = samples[lo + n].toDouble() - mean
+                    centered[n] = v
+                    energy += v * v
+                    windowed[n] = v * 0.5 * (1.0 - cos(2.0 * Math.PI * n * invDenom))
+                }
+                if (energy < 1e-7) continue
+
+                val carrierMag = dftMagnitude(windowed, f)
+                if (carrierMag <= 1e-8) continue
+                val carrierLag = (SR_16K / f).roundToInt()
+                val carrierAc = normAutocorrLag(centered, carrierLag)
+
+                for (order in 6 downTo 2) {
+                    val fSub = f / order.toDouble()
+                    if (fSub < minHz.toDouble()) continue
+                    val subMag = max(
+                        dftMagnitude(windowed, fSub * 0.99),
+                        max(dftMagnitude(windowed, fSub), dftMagnitude(windowed, fSub * 1.01)),
+                    )
+                    if (subMag < 0.14 * carrierMag) continue
+                    val lag = (SR_16K / fSub).roundToInt()
+                    val subAc = max(
+                        normAutocorrLag(centered, lag - 1),
+                        max(normAutocorrLag(centered, lag), normAutocorrLag(centered, lag + 1)),
+                    )
+                    if (subAc >= 0.62 && subAc >= carrierAc - 0.12) {
+                        hz[i] = fSub.toFloat()
+                        break
+                    }
+                }
+            }
+        }
     }
 }

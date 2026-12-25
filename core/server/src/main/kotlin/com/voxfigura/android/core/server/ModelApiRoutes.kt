@@ -1436,6 +1436,78 @@ internal fun Route.registerModelApiRoutes(
         )
     }
 
+    post("/api/models/audio-decode") {
+        val filename = call.request.queryParameters["filename"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: call.request.header("X-Filename")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "audio"
+        val rawMaxSec = call.request.queryParameters["max_sec"]?.trim()
+        var maxSec = AudioFormatDecoder.MAX_DECODE_DURATION_SEC
+        if (!rawMaxSec.isNullOrEmpty()) {
+            val parsedMax = rawMaxSec.toDoubleOrNull()
+            if (parsedMax == null) {
+                ServerSecurityGuard.respondError(
+                    call,
+                    HttpStatusCode.BadRequest,
+                    "validation_error",
+                    "max_sec 须为正数",
+                    field = "max_sec",
+                )
+                return@post
+            }
+            if (!parsedMax.isFinite() || parsedMax < 0.05 || parsedMax > AudioFormatDecoder.MAX_DECODE_DURATION_SEC) {
+                ServerSecurityGuard.respondError(
+                    call,
+                    HttpStatusCode.BadRequest,
+                    "out_of_range",
+                    "max_sec 须在 0.05–600 秒之间",
+                    field = "max_sec",
+                    value = parsedMax.takeIf { it.isFinite() },
+                )
+                return@post
+            }
+            maxSec = parsedMax
+        }
+        val rawBytes = ServerSecurityGuard.readLimitedBodyBytes(call) ?: return@post
+        if (rawBytes.size < 12) {
+            ServerSecurityGuard.respondError(
+                call,
+                HttpStatusCode.BadRequest,
+                "audio_decode_failed",
+                "音频解码失败：缺少有效音频数据",
+            )
+            return@post
+        }
+        val wavOut = try {
+            withContext(heavyDispatcher) {
+                AudioFormatDecoder.transcodeToWavBytes(
+                    bytes = rawBytes,
+                    hintFilename = filename,
+                    fallback = services.compressedAudioDecoder,
+                    maxDurationSec = maxSec,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (err: AudioDurationExceededException) {
+            ServerSecurityGuard.respondError(
+                call,
+                HttpStatusCode.BadRequest,
+                "audio_too_long",
+                err.message ?: "音频时长超过上限",
+            )
+            return@post
+        } catch (err: Exception) {
+            ServerSecurityGuard.respondError(
+                call,
+                HttpStatusCode.BadRequest,
+                "audio_decode_failed",
+                "音频解码失败：${err.message ?: err.javaClass.simpleName}",
+            )
+            return@post
+        }
+        call.respondBytes(wavOut, ContentType("audio", "wav"), HttpStatusCode.OK)
+    }
+
     post("/api/models/dpdfnet") {
         val denoiser = services.dpdfNetDenoiser
         if (denoiser == null) {
@@ -1453,20 +1525,26 @@ internal fun Route.registerModelApiRoutes(
             return@post
         }
         val wavBytes = ServerSecurityGuard.readLimitedBodyBytes(call) ?: return@post
-        if (wavBytes.size < 16) {
+        if (wavBytes.size < 12) {
             ServerSecurityGuard.respondError(call, HttpStatusCode.BadRequest, "validation_error", "音频文件过短")
             return@post
         }
+        val hintName = call.request.header("X-Filename")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: call.request.queryParameters["filename"]?.trim()?.takeIf { it.isNotEmpty() }
         val decoded = try {
             withContext(heavyDispatcher) {
                 AudioFormatDecoder.decodeAudioBytesToMonoFloat(
                     wavBytes,
-                    call.request.header("X-Filename"),
+                    hintName,
                     services.compressedAudioDecoder,
+                    maxDurationSec = AudioFormatDecoder.MAX_DECODE_DURATION_SEC,
                 )
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (err: AudioDurationExceededException) {
+            ServerSecurityGuard.respondError(call, HttpStatusCode.BadRequest, "audio_too_long", err.message ?: "音频时长超出上限")
+            return@post
         } catch (err: Exception) {
             ServerSecurityGuard.respondError(call, HttpStatusCode.BadRequest, "validation_error", "音频解析失败: ${err.message}")
             return@post

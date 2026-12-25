@@ -10,29 +10,29 @@ VoxFigura Android 端（自 **`v1.1.2` / `versionCode = 11200`** 起）内置双
 ```json
 {
   "schema": "voxfigura/android-update-manifest",
-  "updated_at": "2026-12-22T21:01:41+08:00",
+  "updated_at": "2026-12-25T21:59:26+08:00",
   "channels": {
     "offlineFull": {
-      "version": "1.1.13",
-      "version_code": 12300,
-      "released_at": "2026-12-22",
-      "title": "VoxFigura Android v1.1.13",
-      "notes_markdown": "- 同步上游 VoxFigura v1.1.9（ddc4f35）：支持《汉字音典》文白与新老派读音层次筛选；安卓 Kotlin 端音典清洗管线升级至 v4，提取文读、白读、老派、新派、又读、俗读、训读、口语、书面与存疑标签并在查字与导出词典中完整保留，旧版已固定音典词典可一键刷新读音标签，同时放行高本汉拟音等短元音组合短音符\n- 端侧 Kotlin 声学管线五项精修：IPA2Tract-Lite 新增 ≥ 160 ms 长停顿零重叠跨句隔离，消除跨句协同构音串味并保留 ≤ 145 ms 短字间桥接；词尾无闻除阻喉塞 -ʔ 在 200 Hz 与 50 Hz 同步封口并保护词首与元音间除阻喉塞；汉学腭化塞音/鼻音（ȶ、ȶʰ、ȡ、ȵ）特征对齐 tʲ/tʲʰ/dʲ/ɲ；词尾送气塞音改为平滑尾音气压衰减；Text2Prosody 强送气 ʰʰ/ʱʱ 保持时长拉长\n- 同步前端多方言对比实验台字间间隔调节、非塞音/擦音清送气自动拆分、送气塞音韵尾释放保护及声乐编曲台与三语文案校准",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.13-offlineFull-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.13",
+      "version": "1.2.0",
+      "version_code": 120000,
+      "released_at": "2026-12-25",
+      "title": "VoxFigura Android v1.2.0",
+      "notes_markdown": "- 升级至 VoxFigura Core 2.3 (M33) 全系 9 槽模型（同步上游 v1.2.0 提交 f39b93b，共 81.46 M 参数 / 161.58 MiB）：Vox2Tract-Lite v23、Vox2Align-Lite v2.3、Tract2Vox-Lite V5.1-Hybrid-TD-FIR、Vox2Spk-Lite v3.4、IPA2Tract-Lite v4.1、Text2Prosody-Lite v3.1，并同步重提预置声纹与净化规范姿态库\n- 同步 Core 2.3 运行时与 C++17 Native DSP 守卫：读取 asp_tilt_in_harm=false、valley_guard_scale=0.45、runtime_lh_vtln_scale=0.25 消除谐波气声串扰与喉高双重拉伸；声道反演与强制对齐改用对称重叠滑窗去接缝跳变；动态锚点收紧静音边界裁切（pad=3 帧 / tail_cap=6 帧）\n- 同步 v1.1.10 至 v1.2.0 声学与 G2P 规则：IPA 超音段与严式附加符号全链路生效、浊送气分段气声延续与基频微降、OptB ATR/RTR 分层增量（含喉塞音咽腔收缩与 [i̠] 腭顶净空触发斜坡 2.15）、330..420 Hz 声道高基频平顶桥接与 >600 Hz SwiftF0 倍频修正、VʔC 韵尾喉塞闭塞、歌唱清阻碍音气动护栏、韩语零 U+0348 紧音回退与 KO_AP THLH 韵律\n- 新增本地回环多格式音频解码接口 /api/models/audio-decode，修复部分安卓机型 WebView 音频上下文冻结无声问题（设备原生采样率 + HTMLAudioElement 自动回退）及《汉字音典》0 调类显式调值边界",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.0-offlineFull-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.2.0",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 228572974
+      "size_bytes": 230822922
     },
     "lite": {
-      "version": "1.1.13",
-      "version_code": 12300,
-      "released_at": "2026-12-22",
-      "title": "VoxFigura Android Lite v1.1.13",
-      "notes_markdown": "- 同步上游 VoxFigura v1.1.9（ddc4f35）：支持《汉字音典》文白与新老派读音层次筛选；安卓 Kotlin 端音典清洗管线升级至 v4，提取文读、白读、老派、新派、又读、俗读、训读、口语、书面与存疑标签并在查字与导出词典中完整保留，旧版已固定音典词典可一键刷新读音标签，同时放行高本汉拟音等短元音组合短音符\n- 端侧 Kotlin 声学管线五项精修：IPA2Tract-Lite 新增 ≥ 160 ms 长停顿零重叠跨句隔离，消除跨句协同构音串味并保留 ≤ 145 ms 短字间桥接；词尾无闻除阻喉塞 -ʔ 在 200 Hz 与 50 Hz 同步封口并保护词首与元音间除阻喉塞；汉学腭化塞音/鼻音（ȶ、ȶʰ、ȡ、ȵ）特征对齐 tʲ/tʲʰ/dʲ/ɲ；词尾送气塞音改为平滑尾音气压衰减；Text2Prosody 强送气 ʰʰ/ʱʱ 保持时长拉长\n- 同步前端多方言对比实验台字间间隔调节、非塞音/擦音清送气自动拆分、送气塞音韵尾释放保护及声乐编曲台与三语文案校准",
-      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.13-lite-release.apk",
-      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.1.13",
+      "version": "1.2.0",
+      "version_code": 120000,
+      "released_at": "2026-12-25",
+      "title": "VoxFigura Android Lite v1.2.0",
+      "notes_markdown": "- 升级至 VoxFigura Core 2.3 (M33) 全系 9 槽模型（同步上游 v1.2.0 提交 f39b93b，共 81.46 M 参数 / 161.58 MiB）：Vox2Tract-Lite v23、Vox2Align-Lite v2.3、Tract2Vox-Lite V5.1-Hybrid-TD-FIR、Vox2Spk-Lite v3.4、IPA2Tract-Lite v4.1、Text2Prosody-Lite v3.1，并同步重提预置声纹与净化规范姿态库\n- 同步 Core 2.3 运行时与 C++17 Native DSP 守卫：读取 asp_tilt_in_harm=false、valley_guard_scale=0.45、runtime_lh_vtln_scale=0.25 消除谐波气声串扰与喉高双重拉伸；声道反演与强制对齐改用对称重叠滑窗去接缝跳变；动态锚点收紧静音边界裁切（pad=3 帧 / tail_cap=6 帧）\n- 同步 v1.1.10 至 v1.2.0 声学与 G2P 规则：IPA 超音段与严式附加符号全链路生效、浊送气分段气声延续与基频微降、OptB ATR/RTR 分层增量（含喉塞音咽腔收缩与 [i̠] 腭顶净空触发斜坡 2.15）、330..420 Hz 声道高基频平顶桥接与 >600 Hz SwiftF0 倍频修正、VʔC 韵尾喉塞闭塞、歌唱清阻碍音气动护栏、韩语零 U+0348 紧音回退与 KO_AP THLH 韵律\n- 新增本地回环多格式音频解码接口 /api/models/audio-decode，修复部分安卓机型 WebView 音频上下文冻结无声问题（设备原生采样率 + HTMLAudioElement 自动回退）及《汉字音典》0 调类显式调值边界",
+      "apk_url": "https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.0-lite-release.apk",
+      "page_url": "https://github.com/Nephelium/VoxFigura-Android/releases/tag/v1.2.0",
       "sha256": "<64位小写SHA256>",
-      "size_bytes": 73181027
+      "size_bytes": 73276311
     }
   }
 }

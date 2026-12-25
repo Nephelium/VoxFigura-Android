@@ -1207,4 +1207,23 @@ class McpDictBridgeTest {
             simBridge.close()
         }
     }
+
+    @Test
+    fun `mcpdict tone class 0 with explicit non-zero Chao value renders Chao tone bars instead of neutral tone`() {
+        val tonesWithVal = mapOf("0" to ("33" to "輕聲實調"), "1" to ("55" to "陰平"))
+        val resReal = McpDictNormalizer.normalizeMcpDictCell("ma0", tonesWithVal)
+        assertEquals(1, resReal.size)
+        assertEquals("ma˧˧", resReal[0].ipa)
+        assertEquals("0", resReal[0].toneClass)
+
+        val tonesZeroVal = mapOf("0" to ("0" to "輕聲"))
+        val resNeutral0 = McpDictNormalizer.normalizeMcpDictCell("ma0", tonesZeroVal)
+        assertEquals(1, resNeutral0.size)
+        assertEquals("ma⁰", resNeutral0[0].ipa)
+
+        val tonesEmptyVal = mapOf("0" to ("" to "輕聲"))
+        val resNeutralEmpty = McpDictNormalizer.normalizeMcpDictCell("ma0", tonesEmptyVal)
+        assertEquals(1, resNeutralEmpty.size)
+        assertEquals("ma⁰", resNeutralEmpty[0].ipa)
+    }
 }
