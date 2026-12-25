@@ -78,6 +78,8 @@ data class AnnotationTrajectoryResult(
     val articulationMs: Long,
     val usedIpa2Tract: Boolean,
     val pressurePa200: FloatArray,
+    val ra200: FloatArray? = null,
+    val glottisFrames8Out: List<FloatArray>? = null,
     val visualTract19_50hz: Array<FloatArray>? = null,
     val visualLarynxHeight50hz: FloatArray? = null,
     val visualManualRoot50hz: BooleanArray? = null,

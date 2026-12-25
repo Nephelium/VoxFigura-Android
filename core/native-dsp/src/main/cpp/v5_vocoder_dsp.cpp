@@ -605,51 +605,6 @@ std::vector<float> synthesizeGlottisNsfV4_24k(
     const int jitSrcLen = std::min(static_cast<int>(noise.jitRand100Hz.size()), std::max(1, 2 * T));
     const std::vector<double> jitUp = interp1dAlignFalse(noise.jitRand100Hz.data(), jitSrcLen, L);
 
-    // Onset & rapid-articulation clarity window for >4.8 kHz excitation roll-off:
-    // Delays air_roll by ~25-35 ms after 0->1 voicing onset and opens during fast oral releases,
-    // while staying 1.0 (bit-identical) throughout steady sustained high-F0 vowels.
-    std::vector<double> airSteady50(static_cast<size_t>(T), 1.0);
-    int ageV50 = (T > 0 && clampD(voiced[0], 0.0, 1.0) >= 0.35) ? 999 : 0;
-    for (int t = 0; t < T; ++t) {
-        const double vIn = clampD(voiced[t], 0.0, 1.0);
-        double onsetS = 1.0;
-        if (vIn < 0.35) {
-            ageV50 = 0;
-            onsetS = 0.0;
-        } else {
-            onsetS = (ageV50 == 0) ? 0.0 : ((ageV50 == 1) ? 0.5 : 1.0);
-            if (ageV50 < 999) ++ageV50;
-        }
-        double dPrev = 0.0;
-        if (t > 0) {
-            double sq = 0.0;
-            const size_t b0 = static_cast<size_t>(t) * 33;
-            const size_t bp = static_cast<size_t>(t - 1) * 33;
-            for (int d = 0; d < 19; ++d) {
-                const double diff = static_cast<double>(m33Norm[b0 + static_cast<size_t>(d)]) -
-                    static_cast<double>(m33Norm[bp + static_cast<size_t>(d)]);
-                sq += diff * diff;
-            }
-            dPrev = std::sqrt(sq / 19.0);
-        }
-        double dNext = 0.0;
-        if (t + 1 < T) {
-            double sq = 0.0;
-            const size_t b0 = static_cast<size_t>(t) * 33;
-            const size_t bn = static_cast<size_t>(t + 1) * 33;
-            for (int d = 0; d < 19; ++d) {
-                const double diff = static_cast<double>(m33Norm[bn + static_cast<size_t>(d)]) -
-                    static_cast<double>(m33Norm[b0 + static_cast<size_t>(d)]);
-                sq += diff * diff;
-            }
-            dNext = std::sqrt(sq / 19.0);
-        }
-        const double tVel = std::max(dPrev, dNext);
-        const double tractS = 1.0 - clampD((tVel - 0.06) / 0.12, 0.0, 1.0);
-        airSteady50[static_cast<size_t>(t)] = onsetS * tractS;
-    }
-    const std::vector<double> airSteadyUp = interp1dAlignFalse(airSteady50.data(), T, L);
-
     std::vector<double> f0Jit(L), cumCycles(L), s1(L), c1(L), tiltSlope(L);
     double phaseAcc = 0.0;
     const double invSr = 1.0 / static_cast<double>(sr);

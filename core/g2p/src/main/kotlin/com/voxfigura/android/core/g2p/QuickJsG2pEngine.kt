@@ -103,6 +103,7 @@ data class EnglishSyllableG2p(
 data class KoreanSyllableG2p(
     val text: String,
     val ipa: String,
+    val accentPhraseEnd: Boolean = false,
 )
 
 /**
@@ -467,10 +468,14 @@ class QuickJsG2pEngine(private val context: Context) {
                         for (const run of runs) {
                             const rows = VoxG2pCore.g2p.reviewKoreanWord(run);
                             if (Array.isArray(rows)) {
+                                const runStart = out.length;
                                 for (const r of rows) {
                                     if (r && r.ipa) {
-                                        out.push({ text: String(r.word || ''), ipa: String(r.ipa).trim() });
+                                        out.push({ text: String(r.word || ''), ipa: String(r.ipa).trim(), accentPhraseEnd: false });
                                     }
+                                }
+                                if (out.length > runStart) {
+                                    out[out.length - 1].accentPhraseEnd = true;
                                 }
                             }
                         }

@@ -1,6 +1,6 @@
 {
   "schema": "voxfigura_android_upstream_lock_v1",
-  "upstream_commit": "f39b93b619baadf9ffcc8ab097b1c41b9426a369",
+  "upstream_commit": "39e1aee15ea6a3a808d06dec52acdf38bdbfd2fd",
   "upstream_dirty": true,
   "mirrors": [
     "https://www.phonetictoolbox.com/voxfigura/app/",
@@ -1182,13 +1182,13 @@
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
-      "upstream_sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a",
-      "upstream_bytes": 226078,
+      "upstream_sha256": "f355c5135719d9fee4b2f87d452b5170aad7da8ed92a224312a1d17e1d0a0569",
+      "upstream_bytes": 108451,
       "target_rel": "acoustic/canonical-m33-poses-narrow.json",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 226078,
-      "target_sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a"
+      "target_bytes": 108451,
+      "target_sha256": "f355c5135719d9fee4b2f87d452b5170aad7da8ed92a224312a1d17e1d0a0569"
     },
     {
       "id": "acoustic/ref-dynamic-m33-bank.json.vfgz",
@@ -1234,13 +1234,13 @@
       "category": "acoustic-helper",
       "tier": "bundled",
       "upstream_rel": "assets/web-synthesis/default-ipa-poses.vfpack",
-      "upstream_sha256": "6b52c47a27aa868d4ce334468c3643a82a6157dc92713f782da1253f953056ad",
-      "upstream_bytes": 28770,
+      "upstream_sha256": "975960a4b776449b4184a2e6828852cf5c50f7d53603df23429be74368a8c22d",
+      "upstream_bytes": 28762,
       "target_rel": "acoustic/default-ipa-poses.vfpack",
       "compress_gz": false,
       "license": "VoxFigura Core 1.0.0",
-      "target_bytes": 28770,
-      "target_sha256": "6b52c47a27aa868d4ce334468c3643a82a6157dc92713f782da1253f953056ad"
+      "target_bytes": 28762,
+      "target_sha256": "975960a4b776449b4184a2e6828852cf5c50f7d53603df23429be74368a8c22d"
     },
     {
       "id": "acoustic/synthesis-preview-embedding.f32",
@@ -1784,8 +1784,8 @@
       "official_name": "IPA2Tract-Lite",
       "zh_name": "音素声道构音协同预测模型",
       "bytes": 22390448,
-      "sha256": "f84ddb002503d1d65c77b8159afcf1106918ca812be0bc98d59c5a1cc33e4d38",
-      "mirror_rel": "browser-models/IPA2Tract-Lite-f84ddb002503d1d6.onnx",
+      "sha256": "1186fb9dde411136db9c73a71a85a54729e60c4933f91468ade111dd2adbf496",
+      "mirror_rel": "browser-models/IPA2Tract-Lite-1186fb9dde411136.onnx",
       "upstream_bundle_rel": "engine/model_bundle/models/IPA2Tract-Lite/ipa2tract_lite.onnx",
       "bundled_in_offline_full": true,
       "license": "VoxFigura Model Weights (Research/Check Upstream)"
@@ -2195,9 +2195,9 @@
   "web_bundle": {
     "manifest_rel": "web-manifest.json",
     "manifest_bytes": 82066,
-    "manifest_sha256": "ed8a0c65decb85cc70d832c65d0456f84fee0d721b7c3fbd63a5fee7d02396d1",
+    "manifest_sha256": "d163b10bc516bf6a0ba8a104e1cb75ace14404c11bf6705de0445bdd06025563",
     "file_count": 488,
-    "total_bytes": 42721977
+    "total_bytes": 42733477
   },
   "ipa_references_bundle": {
     "manifest_rel": "ipa-references-manifest.json",

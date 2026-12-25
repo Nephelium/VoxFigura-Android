@@ -1147,7 +1147,15 @@ internal fun Route.registerModelApiRoutes(
                         val koSyls = g2p.analyzeKoreanSyllables(text)
                         for (s in koSyls) {
                             val phones = g2p.tokenizeIpa(s.ipa).takeIf { it.isNotEmpty() } ?: continue
-                            builtInputs.add(SynthesisSyllableInput(s.text, phones, "", "ko"))
+                            builtInputs.add(
+                                SynthesisSyllableInput(
+                                    text = s.text,
+                                    phones = phones,
+                                    tone = "",
+                                    langHint = "ko",
+                                    accentPhraseEnd = s.accentPhraseEnd,
+                                ),
+                            )
                             respSyls.add(Triple(s.text, "ko", ""))
                         }
                     }
@@ -1214,6 +1222,7 @@ internal fun Route.registerModelApiRoutes(
                     pitchScale = pitchScale.toFloat(),
                     toneSandhi = toneSandhi,
                     uttPunctOverride = uttPunctOverride,
+                    sourceText = text,
                 )
             }
         }.getOrElse { err ->

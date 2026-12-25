@@ -16,7 +16,9 @@ import org.junit.Test
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -1193,5 +1195,246 @@ class VtlAndSynthesisHelpersTest {
         val hzTest = FloatArray(4096 / 256) { 1100f }
         SwiftF0Tracker.correctHighOctaveDoubling(pcm550, hzTest, minHz = 46.875f)
         assertEquals(550f, hzTest[8], 10f)
+    }
+
+    @Test
+    fun `v1_2_1 three-phase stop rules, unvoiced 200Hz RA mask without hurting Wu murmur, and v4_2 pose bank check`() {
+        // 1. Unified 3-phase release/aspiration bits & pose selection (eliminates OOD [0,1,1,0] & includes dʑʱ)
+        val sepRel = ProsodyLogicHelpers.resolveReleaseAspPhase(
+            isRelease = true,
+            isAsp = true,
+            hasSepRelAndAsp = true,
+            spanLen = 1,
+            groupHasReleaseBit = false,
+        )
+        assertTrue(sepRel.setRelBit)
+        assertFalse("Separate release+aspiration must NOT set OOD dual bit", sepRel.setAspBit)
+        assertFalse("Separate release+aspiration must load clean release pose (incl. dʑʱ)", sepRel.useAspPose)
+
+        val sepAsp = ProsodyLogicHelpers.resolveReleaseAspPhase(
+            isRelease = false,
+            isAsp = true,
+            hasSepRelAndAsp = true,
+            spanLen = 1,
+            groupHasReleaseBit = false,
+        )
+        assertFalse("Separate aspiration span must NOT backfill BIT_RELEASE", sepAsp.setRelBit)
+        assertTrue(sepAsp.setAspBit)
+        assertTrue(sepAsp.useAspPose)
+
+        val mergedRel = ProsodyLogicHelpers.resolveReleaseAspPhase(
+            isRelease = true,
+            isAsp = true,
+            hasSepRelAndAsp = false,
+            spanLen = 1,
+            groupHasReleaseBit = false,
+        )
+        assertTrue(mergedRel.setRelBit && mergedRel.setAspBit && mergedRel.useAspPose)
+
+        val mergedMultiFrameRel = ProsodyLogicHelpers.resolveReleaseAspPhase(
+            isRelease = true,
+            isAsp = true,
+            hasSepRelAndAsp = false,
+            spanLen = 2,
+            groupHasReleaseBit = false,
+        )
+        assertTrue(mergedMultiFrameRel.setRelBit && mergedMultiFrameRel.useAspPose)
+        assertFalse("Multi-frame merged release must stay mutually exclusive in phase4", mergedMultiFrameRel.setAspBit)
+
+        // 2. Per-segment 200 Hz voiceless RA <= -0.04 mask protects Wu pʱ / b̥ʱ non-closure murmur
+        //    and avoids coarse repeat(m33UnvClean50, 4) leakage across non-20ms boundaries.
+        val spans = listOf(
+            AnnotationSpanInput(0, 6, 0, 1440, "pʰ", "release", voiced = false),
+            AnnotationSpanInput(6, 12, 1440, 2880, "p\u02b1", "closure", voiced = false),
+            AnnotationSpanInput(12, 20, 2880, 4800, "p\u02b1", "aspiration", voiced = false),
+            AnnotationSpanInput(20, 28, 4800, 6720, "b\u0325\u02b1", "release", voiced = false),
+            AnnotationSpanInput(28, 36, 6720, 8640, "a", "normal", voiced = true),
+        )
+        val unv200 = CoreSynthesisPipeline.computeUnvoicedClean200Mask(
+            size = 36,
+            stepHz = 200,
+            spans = spans,
+            zeroPr200 = BooleanArray(36),
+            locks200 = null,
+            refCovered200 = null,
+            keepRef200 = null,
+            voqsS14Mask50 = null,
+        )
+        for (k in 0 until 12) assertTrue("Voiceless pʰ release and pʱ closure frame $k must be cleaned", unv200[k])
+        for (k in 12 until 20) assertFalse("Wu pʱ aspiration murmur frame $k must NOT be clamped", unv200[k])
+        for (k in 20 until 28) assertFalse("Wu b̥ʱ release murmur frame $k must NOT be clamped", unv200[k])
+        for (k in 28 until 36) assertFalse("Voiced vowel frame $k must NOT be clamped", unv200[k])
+
+        // 3. Canonical pose bank v4.2 sanity check (natural PR restored for aspirated & affricate releases)
+        val poseFile = listOf(
+            File("../app/src/main/assets/voxfigura/acoustic/canonical-m33-poses-narrow.json"),
+            File("../../app/src/main/assets/voxfigura/acoustic/canonical-m33-poses-narrow.json"),
+            File("app/src/main/assets/voxfigura/acoustic/canonical-m33-poses-narrow.json"),
+        ).firstOrNull { it.isFile }
+        if (poseFile != null) {
+            val bytes = poseFile.readBytes()
+            assertEquals("Expected v4.2 canonical-m33-poses-narrow.json size", 108_451, bytes.size)
+            val root = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+            val posesNorm = root["poses_norm"]!!.jsonObject
+            val aspNorm = root["aspiration_poses_norm"]!!.jsonObject
+            fun normToPrPa(norm: Float): Float =
+                0.5f * (norm + 1f) * (M33Contract.M33_MAX[20] - M33Contract.M33_MIN[20]) + M33Contract.M33_MIN[20]
+            for (sym in listOf("tɕ", "tʂ", "ts")) {
+                val prPa = normToPrPa(posesNorm[sym]!!.jsonArray[20].jsonPrimitive.content.toFloat())
+                assertTrue("Expected $sym release PR >= 1010 Pa in v4.2 bank, got $prPa", prPa >= 1010f)
+            }
+            for (sym in listOf("pʰ", "tʰ", "kʰ", "tsʰ", "tʂʰ", "tɕʰ")) {
+                val prPa = normToPrPa(aspNorm[sym]!!.jsonArray[20].jsonPrimitive.content.toFloat())
+                assertTrue("Expected $sym aspiration PR >= 1010 Pa in v4.2 bank, got $prPa", prPa >= 1010f)
+            }
+        }
+    }
+
+    @Test
+    fun `v1_2_1 zh en word positions and api plus direct stop timing floors`() {
+        // 1. ZH greedy longest-word match + default 2/3-char prosodic foot fallback
+        val zhTexts = listOf("北", "京", "欢", "迎", "你")
+        val zhLangs = IntArray(5) { 1 }
+        val zhPunct = IntArray(5)
+        val zhPosLex = ProsodyLogicHelpers.computeZhEnWordPos(
+            sylTexts = zhTexts,
+            sylLangIds = zhLangs,
+            punctBySyl = zhPunct,
+            zhLexicon = setOf("北京", "欢迎"),
+        )
+        assertEquals(0.0f, zhPosLex[0]!!.first, 1e-5f)
+        assertEquals(1.0f, zhPosLex[1]!!.first, 1e-5f)
+        assertEquals((ln(2.0) / ln(8.0)).toFloat(), zhPosLex[0]!!.second, 1e-5f)
+        assertEquals(0.5f, zhPosLex[4]!!.first, 1e-5f)
+        assertEquals(0.0f, zhPosLex[4]!!.second, 1e-5f)
+
+        val zhPosFallback = ProsodyLogicHelpers.computeZhEnWordPos(
+            sylTexts = listOf("趴", "他", "咖"),
+            sylLangIds = intArrayOf(1, 1, 1),
+            punctBySyl = IntArray(3),
+        )
+        assertEquals(0.0f, zhPosFallback[0]!!.first, 1e-5f)
+        assertEquals(0.5f, zhPosFallback[1]!!.first, 1e-5f)
+        assertEquals(1.0f, zhPosFallback[2]!!.first, 1e-5f)
+        assertEquals((ln(3.0) / ln(8.0)).toFloat(), zhPosFallback[0]!!.second, 1e-5f)
+
+        // 2. EN multi-syllable word position + JA/KO/IPA untouched (absent from map)
+        val enPos = ProsodyLogicHelpers.computeZhEnWordPos(
+            sylTexts = listOf("pho", "ne", "tics", "か"),
+            sylLangIds = intArrayOf(2, 2, 2, 4),
+            punctBySyl = IntArray(4),
+            sourceText = "phonetics か",
+        )
+        assertEquals(0.0f, enPos[0]!!.first, 1e-5f)
+        assertEquals(0.5f, enPos[1]!!.first, 1e-5f)
+        assertEquals(1.0f, enPos[2]!!.first, 1e-5f)
+        assertEquals((ln(3.0) / ln(8.0)).toFloat(), enPos[0]!!.second, 1e-5f)
+        assertNull("Non-ZH/EN syllable must fall back to Core 2.2 distribution", enPos[3])
+
+        // 3. API 50 Hz frame-safe stop/affricate floors (prosody_timeline.py:886-935)
+        val (aspAffD0, aspAffD1) = ProsodyLogicHelpers.computeApiStopPairDurationsMs("tɕʰ", totalMs = 70.0, speedScale = 1.0, isAspRole = true)
+        assertTrue("tɕʰ closure >= 24 ms, got $aspAffD0", aspAffD0 >= 24.0)
+        assertTrue("tɕʰ release+asp >= 72 ms, got $aspAffD1", aspAffD1 >= 72.0)
+
+        val (aspPloD0, aspPloD1) = ProsodyLogicHelpers.computeApiStopPairDurationsMs("pʰ", totalMs = 55.0, speedScale = 1.0, isAspRole = true)
+        assertTrue("pʰ closure >= 22 ms, got $aspPloD0", aspPloD0 >= 22.0)
+        assertTrue("pʰ release+asp >= 58 ms, got $aspPloD1", aspPloD1 >= 58.0)
+
+        val (unaspAffD0, unaspAffD1) = ProsodyLogicHelpers.computeApiStopPairDurationsMs("tɕ", totalMs = 60.0, speedScale = 1.0, isAspRole = false)
+        assertTrue("tɕ closure >= 22 ms, got $unaspAffD0", unaspAffD0 >= 22.0)
+        assertTrue("tɕ release >= 38 ms, got $unaspAffD1", unaspAffD1 >= 38.0)
+
+        assertEquals(96.0, ProsodyLogicHelpers.computeApiSingleStopFloorMs("tɕʰ", 1.0), 1e-5)
+        assertEquals(76.0, ProsodyLogicHelpers.computeApiSingleStopFloorMs("pʰ", 1.0), 1e-5)
+        assertEquals(62.0, ProsodyLogicHelpers.computeApiSingleStopFloorMs("tɕ", 1.0), 1e-5)
+        assertEquals(44.0, ProsodyLogicHelpers.computeApiSingleStopFloorMs("p", 1.0), 1e-5)
+        assertEquals(0.0, ProsodyLogicHelpers.computeApiSingleStopFloorMs("p̚", 1.0), 1e-5)
+
+        // 4. Direct Compose speechStopTiming floors (no 58 ms cliff)
+        val directAspPlo = ProsodyLogicHelpers.computeDirectSpeechStopTimingMs("pʰ", durationMs = 75.0)
+        assertTrue("Direct pʰ closure >= 20 ms, got ${directAspPlo.closureMs}", directAspPlo.closureMs >= 20.0)
+        assertTrue("Direct pʰ release >= 23 ms, got ${directAspPlo.releaseMs}", directAspPlo.releaseMs >= 23.0)
+        val directAspAff = ProsodyLogicHelpers.computeDirectSpeechStopTimingMs("tɕʰ", durationMs = 95.0)
+        assertTrue("Direct tɕʰ closure >= 20 ms, got ${directAspAff.closureMs}", directAspAff.closureMs >= 20.0)
+        assertTrue("Direct tɕʰ release >= 36 ms, got ${directAspAff.releaseMs}", directAspAff.releaseMs >= 36.0)
+        val directUnaspAff = ProsodyLogicHelpers.computeDirectSpeechStopTimingMs("tɕ", durationMs = 62.0)
+        assertTrue("Direct tɕ closure >= 20 ms, got ${directUnaspAff.closureMs}", directUnaspAff.closureMs >= 20.0)
+        assertTrue("Direct tɕ release >= 40 ms, got ${directUnaspAff.releaseMs}", directUnaspAff.releaseMs >= 40.0)
+        val direct57 = ProsodyLogicHelpers.computeDirectSpeechStopTimingMs("pʰ", durationMs = 57.0)
+        val direct58 = ProsodyLogicHelpers.computeDirectSpeechStopTimingMs("pʰ", durationMs = 58.0)
+        assertTrue(
+            "Expected smooth transition across 57->58 ms with no cliff (got ${direct57.closureMs} vs ${direct58.closureMs})",
+            abs(direct58.closureMs - direct57.closureMs) <= 3.0,
+        )
+    }
+
+    @Test
+    fun `v1_2_1 mapToneToId distinguishes IPA single Chao 5 from Mandarin neutral tone 5`() {
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("5", "ipa"))
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("5", "auto"))
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("5", "auto_ipa"))
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("˥", "zh"))
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("˥", "ipa"))
+        assertEquals(5, ProsodyLogicHelpers.mapToneToId("5", "zh"))
+        assertEquals(5, ProsodyLogicHelpers.mapToneToId("5", "cmn"))
+        assertEquals(5, ProsodyLogicHelpers.mapToneToId("0", "zh"))
+        assertEquals(1, ProsodyLogicHelpers.mapToneToId("55", "zh"))
+    }
+
+    @Test
+    fun `v1_2_1 chunked 24k cosine crossfade and streaming HPF processChunk are click-free`() {
+        // 1. 24 kHz 480-sample cosine crossfade over identical sine chunks stays smooth with zero step
+        val sr24 = 24_000
+        val total24 = 4800
+        val fullSine24 = FloatArray(total24) { i -> (0.5 * sin(2.0 * PI * 440.0 * i / sr24)).toFloat() }
+        val split = 2400
+        val ov24 = CoreSynthesisPipeline.VOCODER_XFADE_SAMPLES_24K
+        val c0 = fullSine24.copyOfRange(0, split)
+        val c1 = fullSine24.copyOfRange(split - ov24, total24)
+        val stitched = CoreSynthesisPipeline.stitchChunks24kWithCosineXfade(
+            chunks = listOf(
+                CoreSynthesisPipeline.Companion.Chunk24kSlice(c0, leftIsSilence = true, headOverlapSamples = 0),
+                CoreSynthesisPipeline.Companion.Chunk24kSlice(c1, leftIsSilence = false, headOverlapSamples = ov24),
+            ),
+            expectedSamples = total24,
+            xfadeSamples = ov24,
+        )
+        var maxDiff24 = 0.0
+        for (i in 0 until total24) {
+            maxDiff24 = maxOf(maxDiff24, abs(stitched[i].toDouble() - fullSine24[i].toDouble()))
+        }
+        assertTrue("24 kHz cosine crossfade max error=$maxDiff24", maxDiff24 < 1e-5)
+
+        // 2. StreamingHighPass26Hz.processChunk() with 480-sample overlap matches single-pass HPF continuously
+        val sr48 = 48_000
+        val n48 = 9600
+        val dcPlusSine = FloatArray(n48) { i -> (0.25 + 0.4 * sin(2.0 * PI * 220.0 * i / sr48)).toFloat() }
+        val refOut = AudioPostProcessor.StreamingHighPass26Hz(sr48).process(dcPlusSine, n48)
+
+        val streamHpf = AudioPostProcessor.StreamingHighPass26Hz(sr48)
+        val ov48 = CoreSynthesisPipeline.STREAM_OVERLAP_SAMPLES_48K
+        val cut1 = 3840
+        val cut2 = 6720
+        val out0 = streamHpf.processChunk(dcPlusSine.copyOfRange(0, cut1), startSample = 0, overlapLeftSamples = 0, overlapWindowSamples = ov48)
+        val out1 = streamHpf.processChunk(dcPlusSine.copyOfRange(cut1 - ov48, cut2), startSample = cut1 - ov48, overlapLeftSamples = ov48, overlapWindowSamples = ov48)
+        val out2 = streamHpf.processChunk(dcPlusSine.copyOfRange(cut2 - ov48, n48), startSample = cut2 - ov48, overlapLeftSamples = ov48, overlapWindowSamples = ov48)
+        val reassembled = FloatArray(n48)
+        System.arraycopy(out0, 0, reassembled, 0, out0.size)
+        for (k in 0 until ov48) {
+            val w = 0.5 * (1.0 - cos(PI * (k + 0.5) / ov48.toDouble()))
+            reassembled[cut1 - ov48 + k] = ((1.0 - w) * reassembled[cut1 - ov48 + k] + w * out1[k]).toFloat()
+        }
+        System.arraycopy(out1, ov48, reassembled, cut1, out1.size - ov48)
+        for (k in 0 until ov48) {
+            val w = 0.5 * (1.0 - cos(PI * (k + 0.5) / ov48.toDouble()))
+            reassembled[cut2 - ov48 + k] = ((1.0 - w) * reassembled[cut2 - ov48 + k] + w * out2[k]).toFloat()
+        }
+        System.arraycopy(out2, ov48, reassembled, cut2, out2.size - ov48)
+
+        var maxStreamDiff = 0.0
+        for (i in 0 until n48) {
+            maxStreamDiff = maxOf(maxStreamDiff, abs(reassembled[i].toDouble() - refOut[i].toDouble()))
+        }
+        assertTrue("Streaming HPF overlap continuity maxDiff=$maxStreamDiff", maxStreamDiff < 1e-5)
     }
 }

@@ -8,6 +8,7 @@ import com.voxfigura.android.core.engine.AnnotationSpanInput
 import com.voxfigura.android.core.engine.AnnotationTrajectoryRequest
 import com.voxfigura.android.core.engine.AudioFrontend16kImpl
 import com.voxfigura.android.core.engine.AudioPostProcessor
+import com.voxfigura.android.core.engine.AudioResampler2x
 import com.voxfigura.android.core.engine.CanonicalM33PoseBank
 import com.voxfigura.android.core.engine.CoreSynthesisPipeline
 import com.voxfigura.android.core.engine.IpaRecordingEditsHelper
@@ -1052,13 +1053,15 @@ internal fun Route.registerVtlApiRoutes(
         val customSpkEmb = extractCustomSpeakerEmb(obj)
 
         val t0 = System.currentTimeMillis()
-        val (pcm48Raw, sr48) = runCatching {
+        val (pcm24k, _) = runCatching {
             withContext(heavyDispatcher) {
-                synthesisPipeline.synthesizeFromControlTrack(
+                synthesisPipeline.synthesizeFromControlTrack24k(
                     track50 = track50,
                     speakerProfile = spkProf,
                     customSpeakerEmb = customSpkEmb,
                     timbreAnchor = timbreAnchor,
+                    spans = resolved.spans,
+                    stepHz = resolved.stepHz,
                 )
             }
         }.getOrElse { err ->
@@ -1068,6 +1071,7 @@ internal fun Route.registerVtlApiRoutes(
 
         val stepSamples = 48_000 / resolved.stepHz
         val wavB64 = withContext(Dispatchers.Default) {
+            val pcm48Raw = AudioResampler2x.upsample24kTo48k(pcm24k, peakGuard = false)
             val pcmClean = AudioPostProcessor.finishSynthesis48k(
                 pcm48k = pcm48Raw,
                 pressurePa = resolved.pressurePa,
@@ -1075,7 +1079,7 @@ internal fun Route.registerVtlApiRoutes(
                 sampleCount = resolved.sampleCount48,
             )
             val pcmFinal = WavCodec.applyAudioGain(pcmClean, audioGain)
-            Base64.getEncoder().encodeToString(WavCodec.encodePcm16Wav(pcmFinal, sr48))
+            Base64.getEncoder().encodeToString(WavCodec.encodePcm16Wav(pcmFinal, M33Contract.SAMPLE_RATE_48K))
         }
         val geoFrames = if (includeGeo) {
             withContext(interactiveDispatcher) {
@@ -1097,9 +1101,9 @@ internal fun Route.registerVtlApiRoutes(
             put("speaker", JsonPrimitive(vtlEngine.normalizeSpeakerId(speaker)))
             put("synth_mode", JsonPrimitive(requestedMode))
             put("device_effective", JsonPrimitive("cpu"))
-            put("sample_rate_hz", JsonPrimitive(sr48))
+            put("sample_rate_hz", JsonPrimitive(M33Contract.SAMPLE_RATE_48K))
             put("num_frames", JsonPrimitive(resolved.nFramesIn))
-            put("duration_s", JsonPrimitive(resolved.sampleCount48.toDouble() / sr48.toDouble()))
+            put("duration_s", JsonPrimitive(resolved.sampleCount48.toDouble() / M33Contract.SAMPLE_RATE_48K.toDouble()))
             put("wav_base64", JsonPrimitive(wavB64))
             put("source_badge", JsonPrimitive(if (customSpkEmb != null) "Tract2Vox-Lite · 自定义音色" else "Tract2Vox-Lite 神经声码器"))
             put("voice_profile", JsonPrimitive(if (customSpkEmb != null) "custom-reference" else if (spkProf == SpeakerProfile.FEMALE) "default-female" else "default-male"))
@@ -1233,7 +1237,7 @@ internal fun Route.registerVtlApiRoutes(
             val streamHpf = AudioPostProcessor.StreamingHighPass26Hz(sampleRate = 48_000)
             try {
                 withContext(heavyDispatcher) {
-                    synthesisPipeline.synthesizeFromControlTrackStream(
+                    synthesisPipeline.synthesizeFromControlTrackStreamWithOverlap(
                         track50 = track50,
                         speakerProfile = spkProf,
                         customSpeakerEmb = customSpkEmb,
@@ -1241,19 +1245,34 @@ internal fun Route.registerVtlApiRoutes(
                         spans = resolved.spans,
                         stepHz = resolved.stepHz,
                         plannedChunks = plannedChunks,
-                    ) { chunkIdx, pcm48k, isFinal ->
+                    ) { chunk ->
                         currentCoroutineContext().ensureActive()
-                        val remaining = (totalSamples - writtenSamples).coerceAtLeast(0)
-                        if (remaining == 0) return@synthesizeFromControlTrackStream
-                        val nValid = if (isFinal) remaining else min(pcm48k.size, remaining)
+                        val chunkStartSmp = chunk.startSample48k.coerceIn(0, totalSamples)
+                        val overlapL = if (chunk.overlapLeftSamples > 0 && chunkStartSmp == writtenSamples - chunk.overlapLeftSamples) {
+                            chunk.overlapLeftSamples
+                        } else {
+                            0
+                        }
+                        val effectiveStart = (writtenSamples - overlapL).coerceIn(0, totalSamples)
+                        val maxEmit = (totalSamples - effectiveStart).coerceAtLeast(0)
+                        if (maxEmit == 0) return@synthesizeFromControlTrackStreamWithOverlap
+                        val pcm48k = chunk.pcm48k
+                        val nValid = if (chunk.isFinal) maxEmit else min(pcm48k.size, maxEmit)
+                        if (nValid <= 0) return@synthesizeFromControlTrackStreamWithOverlap
                         val paddedChunk = if (pcm48k.size >= nValid) {
                             pcm48k
                         } else {
                             FloatArray(nValid) { idx -> if (idx < pcm48k.size) pcm48k[idx] else 0f }
                         }
-                        val filtered = streamHpf.process(paddedChunk, nValid)
+                        val filtered = streamHpf.processChunk(
+                            samples = paddedChunk,
+                            startSample = effectiveStart,
+                            overlapLeftSamples = overlapL.coerceAtMost(nValid),
+                            overlapWindowSamples = CoreSynthesisPipeline.STREAM_OVERLAP_SAMPLES_48K,
+                            count = nValid,
+                        )
                         val gated = FloatArray(nValid) { idx ->
-                            filtered[idx] * gate48[writtenSamples + idx]
+                            filtered[idx] * gate48[effectiveStart + idx]
                         }
                         val gained = if (audioGain != "original") {
                             if (streamGain == null) {
@@ -1271,34 +1290,23 @@ internal fun Route.registerVtlApiRoutes(
                             AudioPostProcessor.softLimit(gated, gain = 1.0, knee = 0.92, ceiling = 0.99)
                         }
                         val i16B64 = Base64.getEncoder().encodeToString(WavCodec.encodePcm16LeBytes(gained))
-                        val chunkSpec = plannedChunks.getOrNull(chunkIdx)
-                        val leftIsSilence = chunkSpec?.leftIsSilence ?: (
-                            (chunkIdx == 0) ||
-                                (writtenSamples > 0 && gate48[writtenSamples - 1] <= 1e-4f && gate48[writtenSamples] <= 1e-4f)
-                            )
-                        val chunkEndSmp = writtenSamples + gained.size
-                        val rightIsSilence = chunkSpec?.rightIsSilence ?: (
-                            isFinal ||
-                                (chunkEndSmp < totalSamples && gate48[chunkEndSmp - 1] <= 1e-4f && gate48[chunkEndSmp] <= 1e-4f)
-                            )
-                        val cutReason = chunkSpec?.cutReason ?: if (leftIsSilence) "silence" else "boundary"
                         val line = buildJsonObject {
                             put("ok", JsonPrimitive(true))
                             put("type", JsonPrimitive("chunk"))
-                            put("index", JsonPrimitive(chunkIdx))
+                            put("index", JsonPrimitive(chunk.index))
                             put("total_chunks", JsonPrimitive(totalChunks))
-                            put("start_sample", JsonPrimitive(writtenSamples))
-                            put("core_start_sample", JsonPrimitive(writtenSamples))
+                            put("start_sample", JsonPrimitive(effectiveStart))
+                            put("core_start_sample", JsonPrimitive(effectiveStart + overlapL))
                             put("sample_count", JsonPrimitive(gained.size))
-                            put("overlap_left_samples", JsonPrimitive(0))
-                            put("left_is_silence", JsonPrimitive(leftIsSilence))
-                            put("right_is_silence", JsonPrimitive(rightIsSilence))
-                            put("cut_reason", JsonPrimitive(cutReason))
+                            put("overlap_left_samples", JsonPrimitive(overlapL))
+                            put("left_is_silence", JsonPrimitive(chunk.leftIsSilence))
+                            put("right_is_silence", JsonPrimitive(chunk.rightIsSilence))
+                            put("cut_reason", JsonPrimitive(chunk.cutReason))
                             put("cache_hit", JsonPrimitive(false))
                             put("model_ms", JsonPrimitive(0.0))
                             put("pcm_i16_b64", JsonPrimitive(i16B64))
                         }.toString()
-                        writtenSamples += gained.size
+                        writtenSamples = effectiveStart + gained.size
                         emitLine(line)
                     }
                 }
